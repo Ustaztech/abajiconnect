@@ -62,6 +62,8 @@ In the Render service's **Environment** settings, add `NITRO_PRESET` with value 
 | `SUPABASE_PUBLISHABLE_KEY`      | The same publishable key, for server functions      |
 | `ADMIN_USER_IDS`                | Comma-separated Supabase Auth user UUIDs for admins |
 
+`DATABASE_URL` is only needed when running Drizzle migration tooling; it is not required by the app at runtime.
+
 Add the existing `R2_*` variables from the photo-storage section if profile uploads should work. Do not add a Supabase service-role key for the admin allowlist, and never prefix `ADMIN_USER_IDS` or R2 credentials with `VITE_`.
 
 To grant admin access:
