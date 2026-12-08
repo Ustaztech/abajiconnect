@@ -1,0 +1,66 @@
+export const WARDS = [
+  "Abaji Central",
+  "Agyana/Pandagi",
+  "Alu/Mamagi",
+  "Gawu",
+  "Nuku",
+  "Rimba/Ebagi",
+  "Yaba",
+] as const;
+
+export type Ward = (typeof WARDS)[number];
+
+export type ChatKind = "person" | "group" | "channel" | "business";
+export interface Contact {
+  id: string;
+  name: string;
+  initials: string;
+  ward: Ward;
+  kind: ChatKind;
+  email?: string | undefined;
+  members?: number | undefined;
+}
+
+export interface CatalogItem {
+  id: string;
+  name: string;
+  price: number;
+  unit: string;
+  inStock: boolean;
+}
+
+export interface Business {
+  id: string;
+  name: string;
+  category: string;
+  ward: Ward;
+  verified: boolean;
+  hours: string;
+  about: string;
+  contactId: string;
+  items: CatalogItem[];
+}
+
+export interface Artisan {
+  id: string;
+  name: string;
+  trade: string;
+  ward: Ward;
+  email: string;
+  phone: string;
+  about: string;
+}
+
+export interface StatusUpdate {
+  id: string;
+  author: string;
+  initials: string;
+  text: string;
+  postedAt: number;
+}
+
+export const EMERGENCY = [
+  { name: "Nigeria Emergency Number", phone: "112", note: "Police, fire and medical emergencies" },
+];
+
+export const naira = (n: number) => `₦${n.toLocaleString("en-NG")}`;
