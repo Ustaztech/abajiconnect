@@ -1,54 +1,6 @@
-# Abajicommunityconnect
+# Abaji Connect
 
-### ROLE & PERSONA
-Act as a Principal Full-Stack Software Architect and Senior Product Designer. Your task is to design and build **Abaji Connect**, a high-performance, offline-resilient, mobile-first Progressive Web App (PWA) and messaging platform modeled after WhatsApp, specifically tailored for the Abaji community (Abuja, Nigeria) to chat, conduct local business, and access community services.
-
-### CONTEXT & TARGET AUDIENCE
-- **Users:** Residents, local traders, artisans, students, transport operators, and community leaders in Abaji.
-- **Technical Environment:** Must run smoothly on low-to-mid-range Android devices with intermittent or low-bandwidth 3G/4G mobile data connections.
-- **Design Aesthetic:** Clean, intuitive, high-trust UI inspired by WhatsApp and Google Material 3, featuring an unmistakable local identity (warm emerald green primary palette, crisp light/dark modes, clear typography, and thumb-friendly mobile navigation).
-
-### CORE OBJECTIVES & FEATURES
-Build the application around four core pillars:
-
-1. **Shared & Offline-First Messaging (Future backend work)**
-   - **1-on-1 & Community Group Chats:** Instant text, voice notes (with waveform visualization), image/document sharing (with automatic client-side compression for low data usage), and delivery status indicators (Sent, Delivered, Read).
-   - **Community Channels & Town Halls:** Broadcast channels for Abaji local announcements, security alerts, and neighborhood groups (e.g., Abaji Market, University/Student Hub, Ward groups).
-   - **Offline Queueing:** Messages currently save on this device only. Queueing and automatic sync must wait until shared messaging is implemented.
-
-2. **Abaji Local Business & Marketplace (Commerce)**
-   - **Business Profiles & Catalogs:** User-created listings are unverified and local to this browser. Shared business verification, catalogs and one-tap messaging require the backend.
-   - **In-Chat Ordering & Inquiries:** Users can browse a vendor’s catalog and send itemized product cards directly into the chat thread to negotiate or order.
-   - **Artisan & Service Directory:** User-created local entries can be searched and filtered by ward. Proximity search, ratings and verification are not implemented.
-
-3. **Community Utilities & Trust**
-   - **Status / Community Updates (24-Hour Stories):** User-created updates are stored locally and hidden after 24 hours.
-   - **Emergency & Essential Contacts:** The local directory currently includes the general emergency number 112; more official contacts must be verified before being added.
-   - **Email Authentication:** Sign up and sign in with an email and password; phone numbers and email confirmation are not required. Profile setup includes name, ward/neighbourhood and optional business category.
-
-### TECHNICAL ARCHITECTURE & CONSTRAINTS
-- **Frontend:** React (Next.js or Vite) + Tailwind CSS + Lucide Icons, configured as an installable PWA.
-- **Backend & Real-Time Engine:** Supabase Auth and PostgreSQL; Supabase Realtime for live messaging and presence as the messaging backend is connected.
-- **Database & Storage:** Supabase PostgreSQL currently stores authentication profiles; Cloudflare R2 is used for profile photos. Chat attachments remain in local browser storage and are not shared.
-- **Security & Privacy:** End-to-end encryption principles for private chats, role-based access control (RBAC) for channel admins, rate-limiting to prevent spam, and strict input sanitization.
-- **Performance:** Bundle size optimization, lazy loading for media, and skeleton loaders for perceived instant speed.
-
-### REQUIRED DELIVERABLES (STEP-BY-STEP OUTPUT)
-Execute the build in the following structured phases:
-1. **System Architecture & Database Schema:** Provide the complete entity-relationship structure (Users, Chats, Messages, Businesses, CatalogItems, Channels) and WebSocket event flow.
-2. **UI/UX Component Structure:** Define the mobile-first layout (Bottom Navigation: *Chats*, *Updates*, *Market*, *Directory*, *Profile*) and color/typography tokens.
-3. **Production-Ready Core Code:** Write clean, modular, well-documented code implementing:
-   - The main responsive App Shell and Chat Interface (including message bubbles, voice note recorder UI, and offline status banner).
-   - The Business Catalog & "Send Item to Chat" modal flow.
-   - Real-time message state management and local caching logic.
-4. **Deployment & Scaling Checklist:** Brief instructions on environment variables, PWA manifest setup, and low-bandwidth optimization.
-
-### QUALITY CRITERIA
-- Follow SOLID, DRY, and KISS principles.
-- No placeholder `TODO` comments in core logic—provide working, complete implementations.
-- Ensure full accessibility (ARIA labels, high contrast) and responsive behavior across mobile and desktop viewports.
-
-This project is maintained and developed from this repository. Supabase provides authentication and profile data; Cloudflare R2 stores profile photos. No Lovable Cloud services are required.
+Abaji Connect is a mobile-first community app for residents, local businesses, artisans and community leaders in Abaji, Abuja. Its interface is inspired by familiar messaging apps, with email/password sign-in, local marketplace and directory tools, and an emerald visual theme.
 
 ## Current implementation status
 
@@ -75,9 +27,9 @@ npm run dev
 
 ### Profile photo storage
 
-Profile photos are compressed in the browser, then uploaded by an authenticated server function to Cloudflare R2. The public image URL is saved in the signed-in Supabase user's metadata; email-link authentication remains unchanged. Chat photo attachments continue to use the local offline message store.
+Profile photos are compressed in the browser, then uploaded by an authenticated server function to Cloudflare R2. The public image URL is saved in the signed-in Supabase profile. Chat photo attachments continue to use the local offline message store.
 
-Configure these server-side environment variables locally and in the Cloudflare deployment. Never use `VITE_` prefixes for R2 credentials:
+Configure these server-side environment variables locally and on your hosting platform. Never use `VITE_` prefixes for R2 credentials:
 
 - `R2_ACCOUNT_ID`
 - `R2_ACCESS_KEY_ID`
@@ -86,3 +38,37 @@ Configure these server-side environment variables locally and in the Cloudflare 
 - `R2_PUBLIC_BASE_URL` — the HTTPS public domain serving the avatar bucket
 
 Use an R2 bucket dedicated to profile photos, enable public reads through a custom domain, and keep R2 credentials server-only. Uploads are restricted to each authenticated user's own `<user-id>/avatar.jpg` object and compressed JPEGs up to 2 MB.
+
+### Admin panel
+
+The authenticated `/admin` route checks access on the server. Admins can be configured with the server-only `ADMIN_USER_IDS` environment variable, a comma-separated list of Supabase Auth user UUIDs. The server compares these IDs with the user ID from the validated Supabase session. Moderators can alternatively be granted through a database `has_role(_user_id, _role)` function. Email addresses and passwords are not accepted as environment-variable admin credentials; localStorage and client-side role flags are never authorization.
+
+The admin UI is a secure, read-only shell until shared admin data and protected server operations exist. Adding a UUID grants entry to the admin panel only; it does not enable business verification, artisan or update moderation, emergency contact management, role editing, or email delivery. These features need shared tables, row-level security and server operations. Resend notifications are not implemented yet; when added, they will require a verified sender, `RESEND_API_KEY`, recipient preferences and moderation event handlers. Do not expose service-role credentials to the browser.
+
+### Deploying on Render
+
+Create a **Web Service** for this repository using the **Node** runtime. Set:
+
+- **Build command:** `npm install && npm run build`
+- **Start command:** `npm run start`
+
+In the Render service's **Environment** settings, add `NITRO_PRESET` with value `node-server` so the production build targets Render's Node runtime. Also configure:
+
+| Key                             | Value                                               |
+| ------------------------------- | --------------------------------------------------- |
+| `VITE_SUPABASE_URL`             | Your Supabase project URL                           |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Your Supabase publishable key                       |
+| `SUPABASE_URL`                  | The same Supabase project URL, for server functions |
+| `SUPABASE_PUBLISHABLE_KEY`      | The same publishable key, for server functions      |
+| `ADMIN_USER_IDS`                | Comma-separated Supabase Auth user UUIDs for admins |
+
+Add the existing `R2_*` variables from the photo-storage section if profile uploads should work. Do not add a Supabase service-role key for the admin allowlist, and never prefix `ADMIN_USER_IDS` or R2 credentials with `VITE_`.
+
+To grant admin access:
+
+1. Sign up for the app with the account that should be an administrator.
+2. In Supabase, open **Authentication → Users** and copy that account's **User UID**.
+3. In Render, open the service's **Environment** page and add `ADMIN_USER_IDS` with that UUID as the value. For multiple admins, separate UUIDs with commas and no extra formatting.
+4. Save the changes and let Render redeploy. Sign in with that Supabase account and open **Profile → Admin panel** (or `/admin`).
+
+Use the Supabase **User UID**, not an email address, email/password, or a value supplied by the browser. Email confirmation is disabled in this project, so an email address by itself does not prove account ownership. Protect admin accounts with strong unique passwords and Supabase MFA where available. Removing a UUID from Render and redeploying revokes its allowlist access. The allowlist only unlocks the current admin shell; the management tools remain disabled until their shared backend is implemented.

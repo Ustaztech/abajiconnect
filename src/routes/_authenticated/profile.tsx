@@ -1,7 +1,7 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Camera, LogOut, Moon, Sun } from "lucide-react";
+import { Camera, LogOut, Moon, Shield, Sun } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AppShell, Avatar } from "@/components/abaji/AppShell";
 import { Button } from "@/components/ui/button";
@@ -216,6 +216,12 @@ function Profile() {
         )}
         <Button size="lg" disabled={busy || uploading} className="w-full rounded-full">
           {busy ? "Please wait…" : saved ? "Saved ✓" : "Save profile"}
+        </Button>
+        <Button asChild variant="outline" size="lg" className="w-full rounded-full">
+          <Link to="/admin">
+            <Shield />
+            Admin panel
+          </Link>
         </Button>
         <Button
           type="button"
