@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Phone, Plus, Siren } from "lucide-react";
-import { useState } from "react";
-import { AppShell } from "@/components/abaji/AppShell";
+import { BadgeCheck, MessageCircle, Phone, Plus, Siren } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AppShell, Avatar } from "@/components/abaji/AppShell";
 import { Button } from "@/components/ui/button";
+import { ReportDialog } from "@/components/abaji/ReportDialog";
 import {
   Dialog,
   DialogContent,
@@ -12,7 +13,12 @@ import {
 } from "@/components/ui/dialog";
 import { useAccount } from "@/lib/account";
 import { EMERGENCY, type Ward, WARDS } from "@/lib/abaji-data";
-import { createSharedArtisan, useWorkspace } from "@/lib/community-store";
+import {
+  createSharedArtisan,
+  getVisibleProfileAvatarUrls,
+  useWorkspace,
+} from "@/lib/community-store";
+import { buildWhatsappLink } from "@/lib/contact-links";
 
 export const Route = createFileRoute("/directory")({
   head: () => ({
@@ -41,6 +47,7 @@ function Directory() {
   const workspace = useWorkspace(ownerId);
   const [q, setQ] = useState("");
   const [ward, setWard] = useState("");
+  const [tradeFilter, setTradeFilter] = useState("");
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(signedInAccount?.name ?? "");
   const [trade, setTrade] = useState("");
@@ -53,14 +60,52 @@ function Directory() {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const query = q.trim().toLocaleLowerCase();
+  const tradeOptions = [...new Set(workspace.artisans.map((artisan) => artisan.trade))]
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b));
   const list = workspace.artisans
     .filter(
       (artisan) =>
         `${artisan.trade} ${artisan.name}`.toLocaleLowerCase().includes(query) &&
-        (!ward || artisan.ward === ward),
+        (!ward || artisan.ward === ward) &&
+        (!tradeFilter || artisan.trade === tradeFilter),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
+  const avatarUserIds = [
+    ...new Set(list.flatMap((artisan) => (artisan.userId ? [artisan.userId] : []))),
+  ].sort();
+  const avatarUserIdsKey = avatarUserIds.join(",");
+  const [avatarUrls, setAvatarUrls] = useState<Map<string, string>>(new Map());
+  const [avatarError, setAvatarError] = useState("");
   const emergencyContacts = [...EMERGENCY, ...workspace.emergencyContacts];
+
+  useEffect(() => {
+    let active = true;
+    if (!avatarUserIdsKey) {
+      setAvatarUrls(new Map());
+      setAvatarError("");
+      return () => {
+        active = false;
+      };
+    }
+    void getVisibleProfileAvatarUrls(avatarUserIdsKey.split(","))
+      .then((urls) => {
+        if (active) {
+          setAvatarUrls(urls);
+          setAvatarError("");
+        }
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setAvatarError(
+            reason instanceof Error ? reason.message : "Could not load visible profile photos.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [avatarUserIdsKey]);
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -133,8 +178,17 @@ function Directory() {
           Shared directory data could not load: {workspace.error}
         </p>
       )}
+      {avatarError && (
+        <p
+          role="alert"
+          className="mx-4 mb-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
+        >
+          Profile photos could not load: {avatarError}
+        </p>
+      )}
       <p className="px-4 pb-3 text-xs text-muted-foreground">
-        New listings stay private until verified by an administrator.
+        Listings marked “Admin checked” were reviewed by a community administrator; this is not a
+        guarantee of work quality.
       </p>
       <div className="flex flex-wrap gap-2 px-3">
         <input
@@ -157,39 +211,98 @@ function Directory() {
             </option>
           ))}
         </select>
+        <select
+          value={tradeFilter}
+          onChange={(event) => setTradeFilter(event.target.value)}
+          aria-label="Filter by trade"
+          className="rounded-full bg-muted px-3 py-2.5"
+        >
+          <option value="">All trades</option>
+          {tradeOptions.map((entry) => (
+            <option key={entry} value={entry}>
+              {entry}
+            </option>
+          ))}
+        </select>
       </div>
       <ul className="divide-y p-1">
-        {list.map((artisan) => (
-          <li
-            key={artisan.id}
-            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-3"
-          >
-            <div className="min-w-0">
-              <p className="truncate font-semibold">{artisan.name}</p>
-              <p className="text-sm text-muted-foreground">
-                {artisan.trade} · {artisan.ward}
-              </p>
-              <a
-                href={`mailto:${artisan.email}`}
-                className="break-all text-sm text-primary underline"
-              >
-                {artisan.email}
-              </a>
-              {artisan.about && (
-                <p className="mt-1 text-sm text-muted-foreground">{artisan.about}</p>
-              )}
-            </div>
-            {artisan.phone && (
-              <a
-                href={`tel:${artisan.phone}`}
-                aria-label={`Call ${artisan.name}`}
-                className="grid size-11 place-items-center rounded-full bg-primary text-primary-foreground"
-              >
-                <Phone className="size-5" />
-              </a>
-            )}
-          </li>
-        ))}
+        {list.map((artisan) => {
+          const avatarUrl = artisan.userId ? avatarUrls.get(artisan.userId) : undefined;
+          const whatsappUrl = buildWhatsappLink(artisan.phone);
+          return (
+            <li
+              key={artisan.id}
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-3"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-3">
+                  <Avatar
+                    initials={artisan.name
+                      .split(/\s+/)
+                      .map((word) => word[0])
+                      .join("")
+                      .slice(0, 2)
+                      .toUpperCase()}
+                    {...(avatarUrl ? { src: avatarUrl } : {})}
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{artisan.name}</p>
+                    <p className="text-sm text-muted-foreground">
+                      {artisan.trade} · {artisan.ward}
+                    </p>
+                  </div>
+                </div>
+                {artisan.verified && (
+                  <span
+                    title="Reviewed by a community administrator"
+                    className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary"
+                  >
+                    <BadgeCheck className="size-3.5" aria-hidden />
+                    Admin checked
+                  </span>
+                )}
+                <a
+                  href={`mailto:${artisan.email}`}
+                  className="break-all text-sm text-primary underline"
+                >
+                  {artisan.email}
+                </a>
+                {artisan.about && (
+                  <p className="mt-1 text-sm text-muted-foreground">{artisan.about}</p>
+                )}
+              </div>
+              <div className="flex flex-col items-end gap-1">
+                {artisan.phone && (
+                  <>
+                    <a
+                      href={`tel:${artisan.phone}`}
+                      aria-label={`Call ${artisan.name}`}
+                      className="grid size-10 place-items-center rounded-full bg-primary text-primary-foreground"
+                    >
+                      <Phone className="size-5" />
+                    </a>
+                    {whatsappUrl && (
+                      <a
+                        href={whatsappUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={`WhatsApp ${artisan.name}`}
+                        className="grid size-10 place-items-center rounded-full bg-muted text-primary"
+                      >
+                        <MessageCircle className="size-5" />
+                      </a>
+                    )}
+                  </>
+                )}
+                <ReportDialog
+                  targetKind="artisan"
+                  targetId={artisan.id}
+                  targetLabel={`listing for ${artisan.name}`}
+                />
+              </div>
+            </li>
+          );
+        })}
         {list.length === 0 && (
           <li className="p-8 text-center">
             <p className="text-sm text-muted-foreground">
@@ -210,7 +323,8 @@ function Directory() {
           <DialogHeader>
             <DialogTitle>Add a directory listing</DialogTitle>
             <DialogDescription>
-              New listings stay private until verified by an administrator.
+              Listings are reviewed by an administrator before appearing publicly. An “Admin
+              checked” badge is not a guarantee of work quality.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={submit} className="max-h-[70dvh] space-y-4 overflow-y-auto">

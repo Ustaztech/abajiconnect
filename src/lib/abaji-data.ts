@@ -38,18 +38,21 @@ export interface Business {
   verified: boolean;
   hours: string;
   about: string;
+  contactPhone?: string | undefined;
   contactId: string;
   items: CatalogItem[];
 }
 
 export interface Artisan {
   id: string;
+  userId?: string | undefined;
   name: string;
   trade: string;
   ward: Ward;
   email: string;
   phone: string;
   about: string;
+  verified?: boolean | undefined;
 }
 
 export interface StatusUpdate {

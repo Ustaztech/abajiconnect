@@ -51,12 +51,20 @@ export const uploadAvatar = createServerFn({ method: "POST" })
     const key = `${context.userId}/avatar.jpg`;
     const { error } = await bucket.upload(key, bytes, {
       contentType: "image/jpeg",
-      cacheControl: "3600",
+      cacheControl: "60",
       upsert: true,
     });
     if (error) throw error;
 
-    const publicUrl = new URL(bucket.getPublicUrl(key).data.publicUrl);
-    publicUrl.searchParams.set("v", Date.now().toString());
-    return { url: publicUrl.toString() };
+    const { error: profileError } = await context.supabase
+      .from("profiles")
+      .update({ avatar_path: key })
+      .eq("id", context.userId)
+      .select("id")
+      .single();
+    if (profileError) throw profileError;
+
+    const { data: avatar, error: signedUrlError } = await bucket.createSignedUrl(key, 300);
+    if (signedUrlError) throw signedUrlError;
+    return { url: avatar.signedUrl };
   });

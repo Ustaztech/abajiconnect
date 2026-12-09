@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Plus } from "lucide-react";
+import { BadgeCheck, Plus } from "lucide-react";
 import { useState } from "react";
 import { AppShell, Avatar } from "@/components/abaji/AppShell";
 import { Button } from "@/components/ui/button";
@@ -42,6 +42,7 @@ function Market() {
   const [ward, setWard] = useState<Ward>(WARDS[0]);
   const [hours, setHours] = useState("");
   const [about, setAbout] = useState("");
+  const [contactPhone, setContactPhone] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -51,11 +52,12 @@ function Market() {
     setSubmitting(true);
     try {
       if (!ownerId) throw new Error("Sign in to create a business listing.");
-      await createSharedBusiness(ownerId, { name, category, ward, hours, about });
+      await createSharedBusiness(ownerId, { name, category, ward, hours, about, contactPhone });
       setName("");
       setCategory("");
       setHours("");
       setAbout("");
+      setContactPhone("");
       setOpen(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not create this listing.");
@@ -111,8 +113,15 @@ function Market() {
                   {business.category} · {business.ward}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {business.verified ? "Verified" : "Not verified"} · {business.items.length}{" "}
-                  catalog items
+                  {business.verified ? (
+                    <span className="inline-flex items-center gap-1">
+                      <BadgeCheck className="size-3.5 text-primary" aria-hidden />
+                      Admin checked
+                    </span>
+                  ) : (
+                    "Awaiting review"
+                  )}{" "}
+                  · {business.items.length} catalog items
                 </p>
               </div>
             </Link>
@@ -145,7 +154,8 @@ function Market() {
           <DialogHeader>
             <DialogTitle>List a business</DialogTitle>
             <DialogDescription>
-              New listings are private until an administrator verifies them.
+              Listings are reviewed by an administrator before public display. Add a phone number
+              only if you want visitors to contact you directly.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={submit} className="max-h-[70dvh] space-y-4 overflow-y-auto">
@@ -191,6 +201,17 @@ function Market() {
                 placeholder="Optional"
                 value={hours}
                 onChange={(event) => setHours(event.target.value)}
+                className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+              />
+            </label>
+            <label className="block text-sm font-medium">
+              Public seller phone (optional)
+              <input
+                type="tel"
+                maxLength={32}
+                placeholder="+234 803 123 4567"
+                value={contactPhone}
+                onChange={(event) => setContactPhone(event.target.value)}
                 className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
               />
             </label>

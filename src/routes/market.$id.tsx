@@ -1,6 +1,16 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Clock, MapPin, MessageCircle, Plus, Send, X } from "lucide-react";
-import { useState } from "react";
+import {
+  ArrowLeft,
+  BadgeCheck,
+  Clock,
+  MapPin,
+  MessageCircle,
+  Phone,
+  Plus,
+  Send,
+  X,
+} from "lucide-react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -10,9 +20,16 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useAccount } from "@/lib/account";
+import { ReportDialog } from "@/components/abaji/ReportDialog";
 import { naira, type CatalogItem } from "@/lib/abaji-data";
-import { addSharedCatalogItem, openSharedDirectChat, useWorkspace } from "@/lib/community-store";
+import {
+  addSharedCatalogItem,
+  openSharedDirectChat,
+  saveBusinessContactPhone,
+  useWorkspace,
+} from "@/lib/community-store";
 import { sendMessage } from "@/lib/chat-store";
+import { buildWhatsappLink } from "@/lib/contact-links";
 
 export const Route = createFileRoute("/market/$id")({
   head: () => ({
@@ -37,14 +54,22 @@ function BusinessPage() {
   const workspace = useWorkspace(ownerId);
   const business = workspace.businesses.find((entry) => entry.id === id);
   const businessOwnerId = business?.ownerId;
+  const whatsappContact = business?.contactPhone
+    ? buildWhatsappLink(business.contactPhone, `Hello, I'm interested in ${business.name}.`)
+    : null;
   const [pick, setPick] = useState<CatalogItem | null>(null);
   const [open, setOpen] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
+  const [contactPhoneInput, setContactPhoneInput] = useState("");
   const [itemName, setItemName] = useState("");
   const [price, setPrice] = useState("");
   const [unit, setUnit] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const isOwner = Boolean(ownerId && business?.ownerId === ownerId);
+  useEffect(() => {
+    setContactPhoneInput(business?.contactPhone ?? "");
+  }, [business?.contactPhone]);
 
   const addItem = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -63,6 +88,23 @@ function BusinessPage() {
       setOpen(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not add this catalog item.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveContact = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      if (!ownerId || !business || !isOwner) {
+        throw new Error("Only the business owner can change seller contact details.");
+      }
+      await saveBusinessContactPhone(ownerId, business.id, contactPhoneInput);
+      setContactOpen(false);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not save seller contact details.");
     } finally {
       setBusy(false);
     }
@@ -107,17 +149,37 @@ function BusinessPage() {
             <MapPin className="size-4" aria-hidden />
             {business.ward}
           </span>
-          <span className="text-xs opacity-80">
-            {business.verified ? "Verified" : "Not verified"}
+          <span className="inline-flex items-center gap-1 text-xs opacity-90">
+            {business.verified ? (
+              <>
+                <BadgeCheck className="size-4" aria-hidden />
+                Admin checked
+              </>
+            ) : (
+              "Awaiting admin review"
+            )}
           </span>
+        </div>
+        <div className="mt-2">
+          <ReportDialog
+            targetKind="business"
+            targetId={business.id}
+            targetLabel={`business listing for ${business.name}`}
+          />
         </div>
       </header>
       <div className="flex items-center justify-between px-4 pb-2 pt-5">
         <h2 className="font-semibold">Catalog</h2>
         {isOwner && (
-          <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
-            <Plus className="size-4" /> Add item
-          </Button>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setContactOpen(true)}>
+              <Phone className="size-4" aria-hidden />
+              Seller contact
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+              <Plus className="size-4" /> Add item
+            </Button>
+          </div>
         )}
       </div>
       <ul className="divide-y">
@@ -148,34 +210,59 @@ function BusinessPage() {
           </li>
         )}
       </ul>
-      {ownerId && businessOwnerId && businessOwnerId !== ownerId && (
-        <div className="fixed inset-x-0 bottom-0 mx-auto max-w-2xl p-3">
-          <Button
-            type="button"
-            className="w-full rounded-full py-3.5"
-            onClick={async () => {
-              setError("");
-              try {
-                const chatId = await openSharedDirectChat(ownerId, businessOwnerId);
-                await navigate({ to: "/chat/$id", params: { id: chatId } });
-              } catch (reason) {
-                setError(reason instanceof Error ? reason.message : "Could not open this chat.");
-              }
-            }}
-          >
-            <MessageCircle className="size-5" aria-hidden />
-            Message business
-          </Button>
-        </div>
+      {error && !open && !pick && (
+        <p role="alert" className="mx-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+          {error}
+        </p>
       )}
-      {!ownerId && businessOwnerId && (
+      {(business.contactPhone ||
+        whatsappContact ||
+        (ownerId && businessOwnerId && businessOwnerId !== ownerId) ||
+        (!ownerId && !business.contactPhone)) && (
         <div className="fixed inset-x-0 bottom-0 mx-auto max-w-2xl p-3">
-          <Link
-            to="/welcome"
-            className="flex w-full items-center justify-center rounded-full bg-primary py-3.5 font-semibold text-primary-foreground shadow-lg"
-          >
-            Sign in to message this business
-          </Link>
+          <div className="flex gap-2">
+            {business.contactPhone && (
+              <Button asChild type="button" variant="outline" className="flex-1 rounded-full">
+                <a href={`tel:${business.contactPhone}`}>
+                  <Phone className="size-4" aria-hidden />
+                  Call
+                </a>
+              </Button>
+            )}
+            {whatsappContact && (
+              <Button asChild type="button" variant="outline" className="flex-1 rounded-full">
+                <a href={whatsappContact} target="_blank" rel="noreferrer">
+                  <MessageCircle className="size-4" aria-hidden />
+                  WhatsApp
+                </a>
+              </Button>
+            )}
+            {ownerId && businessOwnerId && businessOwnerId !== ownerId && (
+              <Button
+                type="button"
+                className="flex-1 rounded-full"
+                onClick={async () => {
+                  setError("");
+                  try {
+                    const chatId = await openSharedDirectChat(ownerId, businessOwnerId);
+                    await navigate({ to: "/chat/$id", params: { id: chatId } });
+                  } catch (reason) {
+                    setError(
+                      reason instanceof Error ? reason.message : "Could not open this chat.",
+                    );
+                  }
+                }}
+              >
+                <MessageCircle className="size-4" aria-hidden />
+                Message
+              </Button>
+            )}
+            {!ownerId && !business.contactPhone && (
+              <Button asChild className="w-full rounded-full">
+                <Link to="/welcome">Sign in to message this business</Link>
+              </Button>
+            )}
+          </div>
         </div>
       )}
       <Dialog open={open} onOpenChange={setOpen}>
@@ -183,7 +270,7 @@ function BusinessPage() {
           <DialogHeader>
             <DialogTitle>Add catalog item</DialogTitle>
             <DialogDescription>
-              Catalog items are shared with visitors to this verified business.
+              Catalog items are shared with visitors to this approved listing.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={addItem} className="space-y-4">
@@ -231,11 +318,45 @@ function BusinessPage() {
           </form>
         </DialogContent>
       </Dialog>
+      <Dialog open={contactOpen} onOpenChange={setContactOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Seller contact details</DialogTitle>
+            <DialogDescription>
+              This number is public on your approved listing and enables call and WhatsApp
+              enquiries. Leave it empty to remove it.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={(event) => void saveContact(event)} className="space-y-4">
+            <label className="block text-sm font-medium">
+              Public phone
+              <input
+                type="tel"
+                maxLength={32}
+                placeholder="+234 803 123 4567"
+                value={contactPhoneInput}
+                onChange={(event) => setContactPhoneInput(event.target.value)}
+                className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+              />
+            </label>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <Button type="submit" disabled={busy} className="w-full rounded-full">
+              {busy ? "Saving…" : "Save seller contact"}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
       {pick && (
         <SendItemModal
           item={pick}
           recipientId={business.ownerId ?? ""}
           businessId={business.id}
+          businessName={business.name}
+          contactPhone={business.contactPhone ?? ""}
           ownerId={ownerId}
           onClose={() => setPick(null)}
         />
@@ -248,18 +369,26 @@ function SendItemModal({
   item,
   recipientId,
   businessId,
+  businessName,
+  contactPhone,
   ownerId,
   onClose,
 }: {
   item: CatalogItem;
   recipientId: string;
   businessId: string;
+  businessName: string;
+  contactPhone: string;
   ownerId: string | null;
   onClose: () => void;
 }) {
   const [qty, setQty] = useState(1);
   const [error, setError] = useState("");
   const navigate = useNavigate();
+  const whatsappEnquiry = buildWhatsappLink(
+    contactPhone,
+    `Hello ${businessName}, I am interested in ${qty} ${item.unit} of ${item.name} for ${naira(item.price * qty)}. Is it available?`,
+  );
   const send = async () => {
     try {
       if (!ownerId) throw new Error("Sign in to contact this business.");
@@ -334,13 +463,29 @@ function SendItemModal({
             {error}
           </p>
         )}
-        <button
-          type="button"
-          onClick={send}
-          className="w-full rounded-full bg-primary py-3.5 font-semibold text-primary-foreground"
-        >
-          Save enquiry · {naira(item.price * qty)}
-        </button>
+        <div className="space-y-2">
+          {ownerId ? (
+            <button
+              type="button"
+              onClick={send}
+              className="w-full rounded-full bg-primary py-3.5 font-semibold text-primary-foreground"
+            >
+              Save enquiry · {naira(item.price * qty)}
+            </button>
+          ) : (
+            <Button asChild className="w-full rounded-full">
+              <Link to="/welcome">Sign in to send an in-app enquiry</Link>
+            </Button>
+          )}
+          {whatsappEnquiry && (
+            <Button asChild variant="outline" className="w-full rounded-full">
+              <a href={whatsappEnquiry} target="_blank" rel="noreferrer">
+                <MessageCircle className="size-4" aria-hidden />
+                Ask seller on WhatsApp
+              </a>
+            </Button>
+          )}
+        </div>
       </div>
     </div>
   );

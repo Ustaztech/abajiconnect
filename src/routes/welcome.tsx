@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   accountOptions,
+  requestPasswordReset,
   saveProfile,
   signInWithPassword,
   signUpWithPassword,
@@ -38,6 +39,7 @@ function Welcome() {
   const [name, setName] = useState("");
   const [about, setAbout] = useState("Hey there! I'm on Abaji Connect.");
   const [err, setErr] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -49,6 +51,7 @@ function Welcome() {
   const authenticate = async () => {
     setBusy(true);
     setErr("");
+    setNotice("");
     try {
       if (mode === "sign_up") {
         await signUpWithPassword(email, password, { name, about });
@@ -62,6 +65,20 @@ function Welcome() {
       }
     } catch (error) {
       setErr(error instanceof Error ? error.message : "We couldn't sign you in. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendPasswordReset = async () => {
+    setBusy(true);
+    setErr("");
+    setNotice("");
+    try {
+      await requestPasswordReset(email);
+      setNotice("If an account exists for that email, a password reset link has been sent.");
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not request a password reset.");
     } finally {
       setBusy(false);
     }
@@ -209,6 +226,7 @@ function Welcome() {
               onChange={(event) => {
                 setEmail(event.target.value);
                 setErr("");
+                setNotice("");
               }}
               placeholder="you@example.com"
               aria-label="Email address"
@@ -259,6 +277,22 @@ function Welcome() {
               {err}
             </p>
           )}
+          {notice && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {notice}
+            </p>
+          )}
+          {mode === "sign_in" && (
+            <Button
+              type="button"
+              variant="link"
+              disabled={busy}
+              onClick={() => void sendPasswordReset()}
+              className="self-start px-0"
+            >
+              Forgot password?
+            </Button>
+          )}
           <Button type="submit" size="lg" disabled={busy} className="mt-auto w-full rounded-full">
             {busy ? "Please wait…" : mode === "sign_up" ? "Create account" : "Sign in"}
           </Button>
@@ -268,6 +302,7 @@ function Welcome() {
             onClick={() => {
               setMode(mode === "sign_up" ? "sign_in" : "sign_up");
               setErr("");
+              setNotice("");
             }}
           >
             {mode === "sign_up"

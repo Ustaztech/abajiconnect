@@ -5,6 +5,8 @@ import {
   BellRing,
   BriefcaseBusiness,
   Check,
+  Flag,
+  KeyRound,
   LayoutDashboard,
   Mail,
   Plus,
@@ -15,13 +17,15 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import { AppShell } from "@/components/abaji/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { supabase } from "@/integrations/supabase/client";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Database, Tables } from "@/integrations/supabase/types";
 import { checkAdminAccess } from "@/lib/admin-access";
+import { sendAdminPasswordReset } from "@/lib/admin-password-reset";
 import { sendModerationNotification } from "@/lib/moderation-notifications";
 
 export const Route = createFileRoute("/_authenticated/admin")({
@@ -59,10 +63,11 @@ export const Route = createFileRoute("/_authenticated/admin")({
 
 const SECTIONS = [
   { value: "overview", label: "Overview", icon: LayoutDashboard, adminOnly: false },
-  { value: "roles", label: "User roles", icon: Users, adminOnly: true },
+  { value: "roles", label: "Users & roles", icon: Users, adminOnly: true },
   { value: "businesses", label: "Businesses", icon: BriefcaseBusiness, adminOnly: true },
   { value: "directory", label: "Artisans", icon: BadgeCheck, adminOnly: true },
   { value: "updates", label: "Updates", icon: BellRing, adminOnly: false },
+  { value: "reports", label: "Reports", icon: Flag, adminOnly: false },
   { value: "contacts", label: "Emergency contacts", icon: Phone, adminOnly: true },
   { value: "notifications", label: "Email", icon: Mail, adminOnly: true },
 ] as const;
@@ -91,7 +96,9 @@ type AdminData = {
   businesses: Tables<"businesses">[];
   artisans: Tables<"artisans">[];
   updates: Tables<"status_updates">[];
-  roles: Tables<"user_roles">[];
+  announcements: Tables<"community_announcements">[];
+  reports: Tables<"moderation_reports">[];
+  users: Database["public"]["Functions"]["admin_list_users"]["Returns"];
   contacts: Tables<"emergency_contacts">[];
 };
 
@@ -99,43 +106,61 @@ const EMPTY_ADMIN_DATA: AdminData = {
   businesses: [],
   artisans: [],
   updates: [],
-  roles: [],
+  announcements: [],
+  reports: [],
+  users: [],
   contacts: [],
 };
 
 function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
+  const resetPassword = useServerFn(sendAdminPasswordReset);
   const [section, setSection] = useState<AdminSection>("overview");
   const [data, setData] = useState<AdminData>(EMPTY_ADMIN_DATA);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [userId, setUserId] = useState("");
-  const [newRole, setNewRole] = useState<"admin" | "moderator" | "user">("moderator");
+  const [roleSelections, setRoleSelections] = useState<
+    Record<string, "admin" | "moderator" | "poster">
+  >({});
   const [contactName, setContactName] = useState("");
   const [contactPhone, setContactPhone] = useState("");
   const [contactNote, setContactNote] = useState("");
 
   const load = useCallback(async () => {
-    const [businesses, artisans, updates, roles, contacts] = await Promise.all([
-      supabase.from("businesses").select("*").order("created_at", { ascending: false }),
-      supabase.from("artisans").select("*").order("created_at", { ascending: false }),
-      supabase.from("status_updates").select("*").order("created_at", { ascending: false }),
-      supabase.from("user_roles").select("*").order("created_at", { ascending: false }),
-      supabase.from("emergency_contacts").select("*").order("name"),
-    ]);
-    const failure = [businesses, artisans, updates, roles, contacts].find((result) => result.error);
+    const userQuery =
+      role === "admin"
+        ? supabase.rpc("admin_list_users")
+        : Promise.resolve({ data: [], error: null });
+    const [businesses, artisans, updates, announcements, reports, users, contacts] =
+      await Promise.all([
+        supabase.from("businesses").select("*").order("created_at", { ascending: false }),
+        supabase.from("artisans").select("*").order("created_at", { ascending: false }),
+        supabase.from("status_updates").select("*").order("created_at", { ascending: false }),
+        supabase
+          .from("community_announcements")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        supabase.from("moderation_reports").select("*").order("created_at", { ascending: false }),
+        userQuery,
+        supabase.from("emergency_contacts").select("*").order("name"),
+      ]);
+    const failure = [businesses, artisans, updates, announcements, reports, users, contacts].find(
+      (result) => result.error,
+    );
     if (failure?.error) throw failure.error;
     setData({
       businesses: businesses.data ?? [],
       artisans: artisans.data ?? [],
       updates: updates.data ?? [],
-      roles: roles.data ?? [],
+      announcements: announcements.data ?? [],
+      reports: reports.data ?? [],
+      users: users.data ?? [],
       contacts: contacts.data ?? [],
     });
     setError("");
     setLoading(false);
-  }, []);
+  }, [role]);
 
   useEffect(() => {
     let active = true;
@@ -160,6 +185,21 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
         });
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "status_updates" }, () => {
+        void load().catch((reason: unknown) => {
+          if (active) setError(reason instanceof Error ? reason.message : "Admin refresh failed.");
+        });
+      })
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "community_announcements" },
+        () => {
+          void load().catch((reason: unknown) => {
+            if (active)
+              setError(reason instanceof Error ? reason.message : "Admin refresh failed.");
+          });
+        },
+      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "moderation_reports" }, () => {
         void load().catch((reason: unknown) => {
           if (active) setError(reason instanceof Error ? reason.message : "Admin refresh failed.");
         });
@@ -242,21 +282,13 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
       if (actionError) throw actionError;
     });
 
-  const saveRole = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const normalizedId = userId.trim();
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(normalizedId)) {
-      setError("Enter a valid Supabase Auth user UUID.");
-      return;
-    }
-    await perform(`role:${normalizedId}:${newRole}`, async () => {
+  const assignRole = (userId: string, newRole: "admin" | "moderator" | "poster") =>
+    perform(`role:${userId}:${newRole}`, async () => {
       const { error: actionError } = await supabase
         .from("user_roles")
-        .upsert({ user_id: normalizedId, role: newRole }, { onConflict: "user_id,role" });
+        .upsert({ user_id: userId, role: newRole }, { onConflict: "user_id,role" });
       if (actionError) throw actionError;
-      setUserId("");
     });
-  };
 
   const removeRole = (entry: Tables<"user_roles">) =>
     perform(`role:${entry.user_id}:${entry.role}`, async () => {
@@ -268,6 +300,89 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
         .select("user_id")
         .single();
       if (actionError) throw actionError;
+    });
+
+  const requestUserPasswordReset = (userId: string, email: string | null) =>
+    perform(`password:${userId}`, async () => {
+      await resetPassword({ data: { userId } });
+      setNotice(`Password reset email sent to ${email || "the account email address"}.`);
+    });
+
+  const deleteAnnouncement = (id: string) =>
+    perform(`announcement:${id}`, async () => {
+      const { error: actionError } = await supabase
+        .from("community_announcements")
+        .delete()
+        .eq("id", id)
+        .select("id")
+        .single();
+      if (actionError) throw actionError;
+    });
+
+  const resolveReport = (reportId: string, status: "resolved" | "dismissed") =>
+    perform(`report:${reportId}`, async () => {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+      if (userError) throw userError;
+      if (!user) throw new Error("Please sign in again.");
+      const { error: actionError } = await supabase
+        .from("moderation_reports")
+        .update({
+          status,
+          reviewed_by: user.id,
+          reviewed_at: new Date().toISOString(),
+        })
+        .eq("id", reportId)
+        .eq("status", "open")
+        .select("id")
+        .single();
+      if (actionError) throw actionError;
+    });
+
+  const removeReportedContent = (report: Tables<"moderation_reports">) =>
+    perform(`remove-report:${report.id}`, async () => {
+      const deleteReportedRow = async (table: "businesses" | "artisans" | "status_updates") => {
+        const { error: deleteError } = await supabase
+          .from(table)
+          .delete()
+          .eq("id", report.target_id)
+          .select("id")
+          .single();
+        if (deleteError) throw deleteError;
+      };
+      if (report.target_kind === "business") await deleteReportedRow("businesses");
+      else if (report.target_kind === "artisan") await deleteReportedRow("artisans");
+      else if (report.target_kind === "status_update") await deleteReportedRow("status_updates");
+      else {
+        const { error: deleteError } = await supabase
+          .from("community_announcements")
+          .delete()
+          .eq("id", report.target_id)
+          .select("id")
+          .single();
+        if (deleteError) throw deleteError;
+      }
+
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+      if (userError) throw userError;
+      if (!user) throw new Error("Please sign in again.");
+      const { error: reviewError } = await supabase
+        .from("moderation_reports")
+        .update({
+          status: "resolved",
+          reviewed_by: user.id,
+          reviewed_at: new Date().toISOString(),
+        })
+        .eq("id", report.id)
+        .eq("status", "open")
+        .select("id")
+        .single();
+      if (reviewError) throw reviewError;
     });
 
   const saveContact = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -381,7 +496,7 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
               <StatusCard
                 title="Community records"
                 status="Connected"
-                description={`${data.businesses.length} businesses · ${data.artisans.length} artisans · ${data.updates.length} updates`}
+                description={`${data.users.length} accounts · ${data.businesses.length} businesses · ${data.artisans.length} artisans · ${data.reports.filter((report) => report.status === "open").length} open reports`}
                 icon={<BriefcaseBusiness className="size-5" aria-hidden />}
               />
               <StatusCard
@@ -391,67 +506,121 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
                 icon={<Mail className="size-5" aria-hidden />}
               />
             </section>
-            <section aria-label="User roles" hidden={section !== "roles"} className="space-y-4">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Assign a role</CardTitle>
-                  <CardDescription>
-                    Use the Supabase Auth user UUID. Roles never use email addresses or passwords.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <form onSubmit={(event) => void saveRole(event)} className="flex flex-wrap gap-2">
-                    <input
-                      required
-                      value={userId}
-                      onChange={(event) => setUserId(event.target.value)}
-                      placeholder="Supabase user UUID"
-                      aria-label="Supabase user UUID"
-                      className="min-w-0 flex-1 rounded-lg border bg-card px-3 py-2"
-                    />
-                    <select
-                      value={newRole}
-                      onChange={(event) =>
-                        setNewRole(event.target.value as "admin" | "moderator" | "user")
-                      }
-                      aria-label="Role"
-                      className="rounded-lg border bg-card px-3 py-2"
-                    >
-                      <option value="admin">Admin</option>
-                      <option value="moderator">Moderator</option>
-                      <option value="user">User</option>
-                    </select>
-                    <Button type="submit" disabled={busy !== ""}>
-                      <Plus className="size-4" /> Assign
-                    </Button>
-                  </form>
-                </CardContent>
-              </Card>
-              <ul className="space-y-2">
-                {data.roles.map((entry) => (
-                  <li key={`${entry.user_id}:${entry.role}`}>
-                    <Card>
-                      <CardContent className="flex items-center justify-between gap-3 p-3">
-                        <div className="min-w-0">
-                          <p className="break-all font-mono text-sm">{entry.user_id}</p>
-                          <Badge variant="secondary" className="mt-1 capitalize">
-                            {entry.role}
-                          </Badge>
-                        </div>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Remove ${entry.role} role`}
-                          disabled={busy !== ""}
-                          onClick={() => void removeRole(entry)}
-                        >
-                          <Trash2 className="size-4" />
-                        </Button>
-                      </CardContent>
-                    </Card>
+            <section
+              aria-label="Users and roles"
+              hidden={section !== "roles"}
+              className="space-y-3"
+            >
+              <p className="text-sm text-muted-foreground">
+                User contact details are available to administrators only. Assign an approved poster
+                role to ward leaders or community groups before they publish public notices.
+              </p>
+              <ul className="space-y-3">
+                {data.users.map((user) => {
+                  const selectedRole = roleSelections[user.id] ?? "";
+                  return (
+                    <li key={user.id}>
+                      <Card>
+                        <CardContent className="space-y-3 p-4">
+                          <div>
+                            <p className="font-semibold">{user.name || "Unnamed account"}</p>
+                            <p className="break-all text-sm text-muted-foreground">
+                              {user.email || "No email address"}
+                            </p>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              {user.ward || "Ward not set"}
+                              {user.business ? ` · ${user.business}` : ""}
+                            </p>
+                            {user.about && (
+                              <p className="mt-2 whitespace-pre-wrap text-sm">{user.about}</p>
+                            )}
+                            <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
+                              {user.id}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {user.roles.length ? (
+                              user.roles.map((assignedRole) => (
+                                <span
+                                  key={assignedRole}
+                                  className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-xs capitalize"
+                                >
+                                  {assignedRole}
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove ${assignedRole} role from ${user.name || user.email || "user"}`}
+                                    disabled={busy !== ""}
+                                    onClick={() =>
+                                      void removeRole({
+                                        user_id: user.id,
+                                        role: assignedRole,
+                                        created_at: user.created_at,
+                                      })
+                                    }
+                                    className="rounded-full hover:text-destructive"
+                                  >
+                                    <X className="size-3" aria-hidden />
+                                  </button>
+                                </span>
+                              ))
+                            ) : (
+                              <Badge variant="secondary">User</Badge>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <select
+                              value={selectedRole}
+                              onChange={(event) => {
+                                const value = event.target.value;
+                                if (
+                                  value === "admin" ||
+                                  value === "moderator" ||
+                                  value === "poster"
+                                ) {
+                                  setRoleSelections((current) => ({
+                                    ...current,
+                                    [user.id]: value,
+                                  }));
+                                }
+                              }}
+                              aria-label={`Choose a role for ${user.name || user.email || "user"}`}
+                              className="min-w-0 flex-1 rounded-lg border bg-card px-3 py-2"
+                            >
+                              <option value="">Choose role to assign</option>
+                              <option value="admin">Admin</option>
+                              <option value="moderator">Moderator</option>
+                              <option value="poster">Approved poster</option>
+                            </select>
+                            <Button
+                              type="button"
+                              disabled={!selectedRole || busy !== ""}
+                              onClick={() => {
+                                if (selectedRole) void assignRole(user.id, selectedRole);
+                              }}
+                            >
+                              <Plus className="size-4" aria-hidden />
+                              Promote
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              disabled={!user.email || busy !== ""}
+                              onClick={() => void requestUserPasswordReset(user.id, user.email)}
+                            >
+                              <KeyRound className="size-4" aria-hidden />
+                              Reset password
+                            </Button>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    </li>
+                  );
+                })}
+                {data.users.length === 0 && (
+                  <li className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+                    No user accounts were returned.
                   </li>
-                ))}
+                )}
               </ul>
             </section>
             <section aria-label="Businesses" hidden={section !== "businesses"}>
@@ -514,9 +683,109 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
                     </Card>
                   </li>
                 ))}
-                {data.updates.length === 0 && (
+                {data.announcements.map((announcement) => (
+                  <li key={announcement.id}>
+                    <Card>
+                      <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 p-4">
+                        <div className="min-w-0">
+                          <CardTitle className="text-base">{announcement.title}</CardTitle>
+                          <CardDescription className="mt-1 whitespace-pre-wrap">
+                            {announcement.body}
+                          </CardDescription>
+                          <p className="mt-1 break-all text-xs text-muted-foreground">
+                            Publisher: {announcement.publisher_id} · {announcement.ward}
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Remove community announcement"
+                          disabled={busy !== ""}
+                          onClick={() => void deleteAnnouncement(announcement.id)}
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </CardHeader>
+                    </Card>
+                  </li>
+                ))}
+                {data.updates.length === 0 && data.announcements.length === 0 && (
                   <li className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
                     No active community updates.
+                  </li>
+                )}
+              </ul>
+            </section>
+            <section aria-label="Reports" hidden={section !== "reports"} className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                Review the reported content and reason. Removing an item is available to
+                administrators; moderators can resolve or dismiss reports.
+              </p>
+              <ul className="space-y-3">
+                {data.reports
+                  .filter((report) => report.status === "open")
+                  .map((report) => {
+                    const targetTitle =
+                      report.target_kind === "business"
+                        ? data.businesses.find((item) => item.id === report.target_id)?.name
+                        : report.target_kind === "artisan"
+                          ? data.artisans.find((item) => item.id === report.target_id)?.name
+                          : report.target_kind === "status_update"
+                            ? data.updates.find((item) => item.id === report.target_id)?.author_name
+                            : data.announcements.find((item) => item.id === report.target_id)
+                                ?.title;
+                    return (
+                      <li key={report.id}>
+                        <Card>
+                          <CardHeader>
+                            <CardTitle className="text-base">
+                              {report.target_kind.replaceAll("_", " ")}
+                              {targetTitle ? `: ${targetTitle}` : ""}
+                            </CardTitle>
+                            <CardDescription className="break-all">
+                              Target {report.target_id} · Reporter {report.reporter_id}
+                            </CardDescription>
+                          </CardHeader>
+                          <CardContent className="space-y-3">
+                            <p className="whitespace-pre-wrap text-sm">{report.reason}</p>
+                            <div className="flex flex-wrap justify-end gap-2">
+                              {role === "admin" && (
+                                <Button
+                                  type="button"
+                                  variant="destructive"
+                                  disabled={busy !== ""}
+                                  onClick={() => void removeReportedContent(report)}
+                                >
+                                  <Trash2 className="size-4" aria-hidden />
+                                  Remove item
+                                </Button>
+                              )}
+                              <Button
+                                type="button"
+                                variant="outline"
+                                disabled={busy !== ""}
+                                onClick={() => void resolveReport(report.id, "dismissed")}
+                              >
+                                Dismiss
+                              </Button>
+                              <Button
+                                type="button"
+                                disabled={busy !== ""}
+                                onClick={() => void resolveReport(report.id, "resolved")}
+                              >
+                                <Check className="size-4" aria-hidden />
+                                Mark reviewed
+                              </Button>
+                            </div>
+                          </CardContent>
+                        </Card>
+                      </li>
+                    );
+                  })}
+                {data.reports.every((report) => report.status !== "open") && (
+                  <li className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+                    No reports are waiting for review.
                   </li>
                 )}
               </ul>
@@ -636,6 +905,10 @@ function ModerationList({
 }) {
   return (
     <section aria-label={title} className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        Review the submitted details before approval. An “Admin checked” badge records that a
+        community administrator reviewed the listing; it does not guarantee work quality.
+      </p>
       {entries.map((entry) => (
         <Card key={entry.id}>
           <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">

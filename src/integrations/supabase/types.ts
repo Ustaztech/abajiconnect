@@ -1,10 +1,4 @@
-export type Json =
-  | string
-  | number
-  | boolean
-  | null
-  | { [key: string]: Json | undefined }
-  | Json[]
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
 type DatabaseTable<Row, Insert, Update = Partial<Row>> = {
   Row: Row;
@@ -22,6 +16,7 @@ export type Database = {
       profiles: DatabaseTable<
         {
           about: string;
+          avatar_path: string | null;
           business: string;
           created_at: string;
           id: string;
@@ -34,12 +29,29 @@ export type Database = {
           created_at?: string;
           id: string;
           name?: string;
+          avatar_path?: string | null;
           ward?: string;
         }
       >;
+      user_privacy: DatabaseTable<
+        {
+          user_id: string;
+          profile_photo_visibility: "everyone" | "contacts" | "nobody";
+          status_visibility: "everyone" | "contacts" | "nobody";
+          chat_visibility: "everyone" | "contacts" | "nobody";
+          updated_at: string;
+        },
+        {
+          user_id: string;
+          profile_photo_visibility?: "everyone" | "contacts" | "nobody";
+          status_visibility?: "everyone" | "contacts" | "nobody";
+          chat_visibility?: "everyone" | "contacts" | "nobody";
+          updated_at?: string;
+        }
+      >;
       user_roles: DatabaseTable<
-        { user_id: string; role: "admin" | "moderator" | "user"; created_at: string },
-        { user_id: string; role: "admin" | "moderator" | "user"; created_at?: string }
+        { user_id: string; role: "admin" | "moderator" | "user" | "poster"; created_at: string },
+        { user_id: string; role: "admin" | "moderator" | "user" | "poster"; created_at?: string }
       >;
       chats: DatabaseTable<
         {
@@ -121,6 +133,7 @@ export type Database = {
           review_status: "pending" | "approved" | "rejected";
           hours: string;
           about: string;
+          contact_phone: string;
           created_at: string;
         },
         {
@@ -132,6 +145,7 @@ export type Database = {
           review_status?: "pending" | "approved" | "rejected";
           hours?: string;
           about?: string;
+          contact_phone?: string;
           created_at?: string;
         }
       >;
@@ -201,6 +215,48 @@ export type Database = {
           expires_at?: string;
         }
       >;
+      community_announcements: DatabaseTable<
+        {
+          id: string;
+          publisher_id: string;
+          title: string;
+          body: string;
+          ward: string;
+          created_at: string;
+        },
+        {
+          id?: string;
+          publisher_id: string;
+          title: string;
+          body: string;
+          ward?: string;
+          created_at?: string;
+        }
+      >;
+      moderation_reports: DatabaseTable<
+        {
+          id: string;
+          reporter_id: string;
+          target_kind: "artisan" | "business" | "status_update" | "community_announcement";
+          target_id: string;
+          reason: string;
+          status: "open" | "resolved" | "dismissed";
+          reviewed_by: string | null;
+          reviewed_at: string | null;
+          created_at: string;
+        },
+        {
+          id?: string;
+          reporter_id: string;
+          target_kind: "artisan" | "business" | "status_update" | "community_announcement";
+          target_id: string;
+          reason: string;
+          status?: "open" | "resolved" | "dismissed";
+          reviewed_by?: string | null;
+          reviewed_at?: string | null;
+          created_at?: string;
+        }
+      >;
       emergency_contacts: DatabaseTable<
         {
           id: string;
@@ -230,6 +286,43 @@ export type Database = {
         Args: { _user_id: string };
         Returns: string;
       };
+      admin_list_users: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          id: string;
+          email: string | null;
+          name: string;
+          about: string;
+          ward: string;
+          business: string;
+          created_at: string;
+          roles: ("admin" | "moderator" | "user" | "poster")[];
+        }[];
+      };
+      are_direct_contacts: {
+        Args: { _user_id: string };
+        Returns: boolean;
+      };
+      can_view_profile_photo: {
+        Args: { _user_id: string };
+        Returns: boolean;
+      };
+      can_view_status: {
+        Args: { _user_id: string };
+        Returns: boolean;
+      };
+      can_start_direct_chat: {
+        Args: { _recipient_id: string };
+        Returns: boolean;
+      };
+      visible_profile_avatars: {
+        Args: { _user_ids: string[] };
+        Returns: { user_id: string; object_name: string }[];
+      };
+      set_business_contact_phone: {
+        Args: { _business_id: string; _phone: string };
+        Returns: string;
+      };
       lookup_user_by_email: {
         Args: { _email: string };
         Returns: { id: string; name: string; ward: string }[];
@@ -256,125 +349,119 @@ export type Database = {
   };
 };
 
-type DatabaseWithoutInternals = Omit<Database, "__InternalSupabase">
+type DatabaseWithoutInternals = Omit<Database, "__InternalSupabase">;
 
-type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, "public">]
+type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, "public">];
 
 export type Tables<
   DefaultSchemaTableNameOrOptions extends
     | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
     | { schema: keyof DatabaseWithoutInternals },
   TableName extends (DefaultSchemaTableNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals
+    schema: keyof DatabaseWithoutInternals;
   }
     ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
         DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
     : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
-  schema: keyof DatabaseWithoutInternals
+  schema: keyof DatabaseWithoutInternals;
 }
   ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
       DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])[TableName] extends {
-      Row: infer R
+      Row: infer R;
     }
     ? R
     : never
-  : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema["Tables"] &
-        DefaultSchema["Views"])
-    ? (DefaultSchema["Tables"] &
-        DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
-        Row: infer R
+  : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
+    ? (DefaultSchema["Tables"] & DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
+        Row: infer R;
       }
       ? R
       : never
-    : never
+    : never;
 
 export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
-    | keyof DefaultSchema["Tables"]
-    | { schema: keyof DatabaseWithoutInternals },
+    keyof DefaultSchema["Tables"] | { schema: keyof DatabaseWithoutInternals },
   TableName extends (DefaultSchemaTableNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals
+    schema: keyof DatabaseWithoutInternals;
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
     : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
-  schema: keyof DatabaseWithoutInternals
+  schema: keyof DatabaseWithoutInternals;
 }
   ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
-      Insert: infer I
+      Insert: infer I;
     }
     ? I
     : never
   : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
     ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
-        Insert: infer I
+        Insert: infer I;
       }
       ? I
       : never
-    : never
+    : never;
 
 export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
-    | keyof DefaultSchema["Tables"]
-    | { schema: keyof DatabaseWithoutInternals },
+    keyof DefaultSchema["Tables"] | { schema: keyof DatabaseWithoutInternals },
   TableName extends (DefaultSchemaTableNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals
+    schema: keyof DatabaseWithoutInternals;
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
     : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
-  schema: keyof DatabaseWithoutInternals
+  schema: keyof DatabaseWithoutInternals;
 }
   ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
-      Update: infer U
+      Update: infer U;
     }
     ? U
     : never
   : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
     ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
-        Update: infer U
+        Update: infer U;
       }
       ? U
       : never
-    : never
+    : never;
 
 export type Enums<
   DefaultSchemaEnumNameOrOptions extends
-    | keyof DefaultSchema["Enums"]
-    | { schema: keyof DatabaseWithoutInternals },
+    keyof DefaultSchema["Enums"] | { schema: keyof DatabaseWithoutInternals },
   EnumName extends (DefaultSchemaEnumNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals
+    schema: keyof DatabaseWithoutInternals;
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
     : never) = never,
 > = DefaultSchemaEnumNameOrOptions extends {
-  schema: keyof DatabaseWithoutInternals
+  schema: keyof DatabaseWithoutInternals;
 }
   ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"][EnumName]
   : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema["Enums"]
     ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
-    : never
+    : never;
 
 export type CompositeTypes<
   PublicCompositeTypeNameOrOptions extends
-    | keyof DefaultSchema["CompositeTypes"]
-    | { schema: keyof DatabaseWithoutInternals },
+    keyof DefaultSchema["CompositeTypes"] | { schema: keyof DatabaseWithoutInternals },
   CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals
+    schema: keyof DatabaseWithoutInternals;
   }
     ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
     : never) = never,
 > = PublicCompositeTypeNameOrOptions extends {
-  schema: keyof DatabaseWithoutInternals
+  schema: keyof DatabaseWithoutInternals;
 }
   ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
   : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
     ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
-    : never
+    : never;
 
 export const Constants = {
   public: {
     Enums: {},
   },
-} as const
+} as const;

@@ -12,6 +12,19 @@ export type Account = {
   avatarUrl: string;
 };
 
+export type PrivacyVisibility = "everyone" | "contacts" | "nobody";
+export type PrivacySettings = {
+  profile_photo_visibility: PrivacyVisibility;
+  status_visibility: PrivacyVisibility;
+  chat_visibility: PrivacyVisibility;
+};
+
+export const DEFAULT_PRIVACY_SETTINGS: PrivacySettings = {
+  profile_photo_visibility: "everyone",
+  status_visibility: "everyone",
+  chat_visibility: "everyone",
+};
+
 export const accountOptions = queryOptions({
   queryKey: ["account"],
   queryFn: async (): Promise<Account | false> => {
@@ -23,15 +36,27 @@ export const accountOptions = queryOptions({
     if (error) throw error;
     const { data: profile, error: profileError } = await supabase
       .from("profiles")
-      .select("name, about, ward, business")
+      .select("name, about, ward, business, avatar_path")
       .eq("id", user.id)
       .single();
     if (profileError) throw profileError;
-    const avatarUrl =
-      typeof user.user_metadata?.["avatar_url"] === "string"
-        ? user.user_metadata["avatar_url"]
-        : "";
-    return { id: user.id, email: user.email ?? "", avatarUrl, ...profile };
+    let avatarUrl = "";
+    if (profile.avatar_path) {
+      const { data: avatar, error: avatarError } = await supabase.storage
+        .from("profile-avatars")
+        .createSignedUrl(profile.avatar_path, 300);
+      if (avatarError) throw avatarError;
+      avatarUrl = avatar.signedUrl;
+    }
+    return {
+      id: user.id,
+      email: user.email ?? "",
+      avatarUrl,
+      name: profile.name,
+      about: profile.about,
+      ward: profile.ward,
+      business: profile.business,
+    };
   },
   staleTime: 0,
   retry: false,
@@ -76,6 +101,48 @@ export async function signInWithPassword(email: string, password: string) {
   if (error) throw error;
 }
 
+export async function requestPasswordReset(email: string) {
+  const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail(email), {
+    redirectTo: `${window.location.origin}/reset-password`,
+  });
+  if (error) throw error;
+}
+
+export async function updateAccountPassword(password: string) {
+  if (password.length < 8) throw new Error("Choose a password with at least 8 characters.");
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) throw error;
+}
+
+export async function getPrivacySettings(): Promise<PrivacySettings> {
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+  if (authError) throw authError;
+  if (!user) throw new Error("Please sign in again.");
+  const { data, error } = await supabase
+    .from("user_privacy")
+    .select("profile_photo_visibility,status_visibility,chat_visibility")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (error) throw error;
+  return data ?? DEFAULT_PRIVACY_SETTINGS;
+}
+
+export async function savePrivacySettings(settings: PrivacySettings) {
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+  if (authError) throw authError;
+  if (!user) throw new Error("Please sign in again.");
+  const { error } = await supabase
+    .from("user_privacy")
+    .upsert({ user_id: user.id, ...settings }, { onConflict: "user_id" });
+  if (error) throw error;
+}
+
 export async function saveProfile(profile: {
   name: string;
   about: string;
@@ -98,17 +165,4 @@ export async function saveProfile(profile: {
     .single();
   if (updateError) throw updateError;
   if (!data) throw new Error("Your profile could not be saved.");
-}
-
-export async function saveAvatarUrl(avatarUrl: string) {
-  const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser();
-  if (error) throw error;
-  if (!user) throw new Error("Please sign in again.");
-  const { error: updateError } = await supabase.auth.updateUser({
-    data: { avatar_url: avatarUrl },
-  });
-  if (updateError) throw updateError;
 }

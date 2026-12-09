@@ -57,17 +57,20 @@ const BusinessSchema = z.object({
   verified: z.boolean(),
   hours: z.string(),
   about: z.string(),
+  contactPhone: z.string().default(""),
   contactId: z.string().uuid(),
   items: z.array(CatalogItemSchema),
 });
 const ArtisanSchema = z.object({
   id: z.string().uuid(),
+  userId: z.string().uuid().optional(),
   name: z.string(),
   trade: z.string(),
   ward: WardSchema,
   email: z.string().email(),
   phone: z.string(),
   about: z.string(),
+  verified: z.boolean().default(false),
 });
 const StatusUpdateSchema = z.object({
   id: z.string().uuid(),
@@ -341,17 +344,20 @@ async function refreshSharedWorkspace(ownerId: string | null) {
     verified: business.review_status === "approved",
     hours: business.hours,
     about: business.about,
+    contactPhone: business.contact_phone,
     contactId: business.id,
     items: catalogByBusiness.get(business.id) ?? [],
   }));
   const sharedArtisans: Artisan[] = artisanResult.data.map((artisan) => ({
     id: artisan.id,
+    userId: artisan.user_id,
     name: artisan.name,
     trade: artisan.trade,
     ward: toWard(artisan.ward),
     email: artisan.email,
     phone: artisan.phone,
     about: artisan.about,
+    verified: artisan.review_status === "approved",
   }));
   const sharedUpdates: StatusUpdate[] = updateResult.data.map((update) => ({
     id: update.id,
@@ -484,6 +490,32 @@ export function useWorkspace(ownerId: string | null | undefined) {
 
 export function getWorkspace(ownerId: string) {
   return readWorkspace(ownerId);
+}
+
+export async function getVisibleProfileAvatarUrls(userIds: string[]) {
+  const distinctUserIds = [...new Set(userIds)];
+  if (!distinctUserIds.length) return new Map<string, string>();
+
+  const { data: avatars, error: avatarError } = await supabase.rpc("visible_profile_avatars", {
+    _user_ids: distinctUserIds,
+  });
+  if (avatarError) throw avatarError;
+  if (!avatars.length) return new Map<string, string>();
+
+  const { data: signedAvatars, error: signingError } = await supabase.storage
+    .from("profile-avatars")
+    .createSignedUrls(
+      avatars.map((avatar) => avatar.object_name),
+      300,
+    );
+  if (signingError) throw signingError;
+  const failedAvatar = signedAvatars.find((avatar) => avatar.error);
+  if (failedAvatar?.error) throw failedAvatar.error;
+  return new Map(
+    signedAvatars.flatMap((avatar) =>
+      avatar.signedUrl && avatar.path ? [[avatar.path.split("/")[0] ?? "", avatar.signedUrl]] : [],
+    ),
+  );
 }
 
 export function createChat(
@@ -753,7 +785,14 @@ export async function createSharedChat(
 
 export function createBusiness(
   ownerId: string,
-  input: { name: string; category: string; ward: Ward; hours: string; about: string },
+  input: {
+    name: string;
+    category: string;
+    ward: Ward;
+    hours: string;
+    about: string;
+    contactPhone?: string;
+  },
 ) {
   const name = input.name.trim();
   const category = input.category.trim();
@@ -769,6 +808,7 @@ export function createBusiness(
     verified: false,
     hours: input.hours.trim(),
     about: input.about.trim(),
+    contactPhone: input.contactPhone?.trim() ?? "",
     contactId,
     items: [],
   };
@@ -790,7 +830,14 @@ export function createBusiness(
 
 export async function createSharedBusiness(
   ownerId: string,
-  input: { name: string; category: string; ward: Ward; hours: string; about: string },
+  input: {
+    name: string;
+    category: string;
+    ward: Ward;
+    hours: string;
+    about: string;
+    contactPhone?: string;
+  },
 ) {
   const name = input.name.trim();
   const category = input.category.trim();
@@ -804,6 +851,7 @@ export async function createSharedBusiness(
       ward: input.ward,
       hours: input.hours.trim(),
       about: input.about.trim(),
+      contact_phone: input.contactPhone?.trim() ?? "",
     })
     .select("*")
     .single();
@@ -818,6 +866,7 @@ export async function createSharedBusiness(
     verified: data.review_status === "approved",
     hours: data.hours,
     about: data.about,
+    contactPhone: data.contact_phone,
     contactId: data.id,
     items: [],
   };
@@ -825,6 +874,29 @@ export async function createSharedBusiness(
   rememberSharedId(ownerId, "businesses", business.id);
   commit(ownerId, { ...workspace, businesses: mergeById(workspace.businesses, [business]) });
   return business;
+}
+
+export async function saveBusinessContactPhone(
+  ownerId: string,
+  businessId: string,
+  contactPhone: string,
+) {
+  const normalizedPhone = contactPhone.trim();
+  if (normalizedPhone.length > 32) throw new Error("Phone numbers must be 32 characters or fewer.");
+  const { data, error } = await supabase.rpc("set_business_contact_phone", {
+    _business_id: businessId,
+    _phone: normalizedPhone,
+  });
+  if (error) throw error;
+
+  const workspace = readWorkspace(ownerId);
+  commit(ownerId, {
+    ...workspace,
+    businesses: workspace.businesses.map((business) =>
+      business.id === businessId ? { ...business, contactPhone: data } : business,
+    ),
+  });
+  return data;
 }
 
 export function getBusiness(ownerId: string, businessId: string) {
@@ -946,12 +1018,14 @@ export async function createSharedArtisan(
   if (error) throw error;
   const artisan: Artisan = {
     id: data.id,
+    userId: data.user_id,
     name: data.name,
     trade: data.trade,
     ward: toWard(data.ward),
     email: data.email,
     phone: data.phone,
     about: data.about,
+    verified: data.review_status === "approved",
   };
   const workspace = readWorkspace(ownerId);
   rememberSharedId(ownerId, "artisans", artisan.id);

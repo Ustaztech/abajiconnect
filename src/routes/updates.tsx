@@ -1,10 +1,14 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
 import { AppShell, Avatar } from "@/components/abaji/AppShell";
+import { ReportDialog } from "@/components/abaji/ReportDialog";
 import { StatusVoiceRecorder, type StatusAudioType } from "@/components/abaji/VoiceRecorder";
 import { Button } from "@/components/ui/button";
+import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
 import { useAccount } from "@/lib/account";
+import { WARDS, type Ward } from "@/lib/abaji-data";
 import {
   createSharedUpdate,
   deleteSharedUpdate,
@@ -19,6 +23,7 @@ type StatusMedia = {
   mimeType: "image/jpeg" | "video/mp4" | StatusAudioType;
   previewUrl: string;
 };
+type CommunityAnnouncement = Tables<"community_announcements"> & { publisherName: string };
 
 export const Route = createFileRoute("/updates")({
   head: () => ({
@@ -42,6 +47,14 @@ function Updates() {
   const signedInAccount = account || null;
   const ownerId = signedInAccount?.id ?? null;
   const workspace = useWorkspace(ownerId);
+  const [announcements, setAnnouncements] = useState<CommunityAnnouncement[]>([]);
+  const [announcementTitle, setAnnouncementTitle] = useState("");
+  const [announcementBody, setAnnouncementBody] = useState("");
+  const [announcementWard, setAnnouncementWard] = useState<Ward>(WARDS[0]);
+  const [announcementError, setAnnouncementError] = useState("");
+  const [announcementBusy, setAnnouncementBusy] = useState(false);
+  const [canPostAnnouncement, setCanPostAnnouncement] = useState(false);
+  const [checkingPosterRole, setCheckingPosterRole] = useState(Boolean(ownerId));
   const [open, setOpen] = useState<StatusUpdate | null>(null);
   const [text, setText] = useState("");
   const [media, setMedia] = useState<StatusMedia | null>(null);
@@ -52,6 +65,26 @@ function Updates() {
   const [deleting, setDeleting] = useState(false);
   const [now, setNow] = useState(Date.now());
   const mediaInput = useRef<HTMLInputElement>(null);
+  const loadAnnouncements = useCallback(async () => {
+    const { data, error: announcementsError } = await supabase
+      .from("community_announcements")
+      .select("*")
+      .order("created_at", { ascending: false });
+    if (announcementsError) throw announcementsError;
+    const publisherIds = [...new Set(data.map((announcement) => announcement.publisher_id))];
+    const { data: profiles, error: profilesError } = publisherIds.length
+      ? await supabase.from("profiles").select("id,name").in("id", publisherIds)
+      : { data: [], error: null };
+    if (profilesError) throw profilesError;
+    const names = new Map(profiles.map((profile) => [profile.id, profile.name]));
+    setAnnouncements(
+      data.map((announcement) => ({
+        ...announcement,
+        publisherName: names.get(announcement.publisher_id) || "Community poster",
+      })),
+    );
+    setAnnouncementError("");
+  }, []);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
@@ -60,6 +93,70 @@ function Updates() {
     if (!media?.previewUrl.startsWith("blob:")) return;
     return () => URL.revokeObjectURL(media.previewUrl);
   }, [media]);
+  useEffect(() => {
+    let active = true;
+    void loadAnnouncements().catch((reason: unknown) => {
+      if (active) {
+        setAnnouncementError(
+          reason instanceof Error ? reason.message : "Could not load community announcements.",
+        );
+      }
+    });
+    const channel = supabase
+      .channel("community-announcements")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "community_announcements" },
+        () => {
+          void loadAnnouncements().catch((reason: unknown) => {
+            if (active) {
+              setAnnouncementError(
+                reason instanceof Error
+                  ? reason.message
+                  : "Could not refresh community announcements.",
+              );
+            }
+          });
+        },
+      )
+      .subscribe();
+    return () => {
+      active = false;
+      void supabase.removeChannel(channel);
+    };
+  }, [loadAnnouncements]);
+  useEffect(() => {
+    let active = true;
+    if (!ownerId) {
+      setCanPostAnnouncement(false);
+      setCheckingPosterRole(false);
+      return;
+    }
+    setCheckingPosterRole(true);
+    void Promise.all(
+      (["poster", "admin", "moderator"] as const).map((role) =>
+        supabase.rpc("has_role", { _user_id: ownerId, _role: role }),
+      ),
+    )
+      .then((results) => {
+        const roleError = results.find((result) => result.error)?.error;
+        if (roleError) throw roleError;
+        if (active) setCanPostAnnouncement(results.some((result) => result.data));
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setAnnouncementError(
+            reason instanceof Error ? reason.message : "Could not verify poster permissions.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setCheckingPosterRole(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [ownerId]);
   const live = workspace.updates.filter(
     (update) => now < (update.expiresAt ?? update.postedAt + 24 * 3600e3),
   );
@@ -82,6 +179,33 @@ function Updates() {
       setError(reason instanceof Error ? reason.message : "Could not post this update.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const postAnnouncement = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAnnouncementError("");
+    setAnnouncementBusy(true);
+    try {
+      if (!ownerId || !canPostAnnouncement) {
+        throw new Error("Only approved community posters can publish announcements.");
+      }
+      const { error: insertError } = await supabase.from("community_announcements").insert({
+        publisher_id: ownerId,
+        title: announcementTitle.trim(),
+        body: announcementBody.trim(),
+        ward: announcementWard,
+      });
+      if (insertError) throw insertError;
+      setAnnouncementTitle("");
+      setAnnouncementBody("");
+      await loadAnnouncements();
+    } catch (reason) {
+      setAnnouncementError(
+        reason instanceof Error ? reason.message : "Could not publish this announcement.",
+      );
+    } finally {
+      setAnnouncementBusy(false);
     }
   };
 
@@ -140,6 +264,97 @@ function Updates() {
           Shared updates could not load: {workspace.error}
         </p>
       )}
+      <section aria-labelledby="community-notices-title" className="space-y-3 p-4">
+        <div>
+          <h2 id="community-notices-title" className="font-display text-xl font-bold">
+            Community notices
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Public announcements from accounts approved by an administrator.
+          </p>
+        </div>
+        {announcementError && (
+          <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+            Community notices: {announcementError}
+          </p>
+        )}
+        {canPostAnnouncement ? (
+          <form onSubmit={(event) => void postAnnouncement(event)} className="space-y-3">
+            <label className="block text-sm font-medium">
+              Notice title
+              <input
+                required
+                maxLength={120}
+                value={announcementTitle}
+                onChange={(event) => setAnnouncementTitle(event.target.value)}
+                className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+              />
+            </label>
+            <label className="block text-sm font-medium">
+              Ward
+              <select
+                value={announcementWard}
+                onChange={(event) => setAnnouncementWard(event.target.value as Ward)}
+                className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+              >
+                {WARDS.map((ward) => (
+                  <option key={ward} value={ward}>
+                    {ward}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-sm font-medium">
+              Notice
+              <textarea
+                required
+                maxLength={3000}
+                rows={4}
+                value={announcementBody}
+                onChange={(event) => setAnnouncementBody(event.target.value)}
+                className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+              />
+            </label>
+            <Button type="submit" disabled={announcementBusy} className="rounded-full">
+              {announcementBusy ? "Publishing…" : "Publish public notice"}
+            </Button>
+          </form>
+        ) : !checkingPosterRole ? (
+          <p className="text-xs text-muted-foreground">
+            {ownerId
+              ? "Your account is not an approved poster. Ask an administrator to review your request."
+              : "Sign in to post an update. Public notices are limited to approved posters."}
+          </p>
+        ) : null}
+        <ul className="space-y-2">
+          {announcements.map((announcement) => (
+            <li key={announcement.id} className="rounded-xl border bg-card p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-semibold">{announcement.title}</p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm">{announcement.body}</p>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {announcement.publisherName}
+                    {announcement.ward ? ` · ${announcement.ward}` : ""}
+                    {" · "}
+                    {new Date(announcement.created_at).toLocaleDateString()}
+                  </p>
+                </div>
+                <ReportDialog
+                  targetKind="community_announcement"
+                  targetId={announcement.id}
+                  targetLabel={`community notice “${announcement.title}”`}
+                />
+              </div>
+            </li>
+          ))}
+          {announcements.length === 0 && !announcementError && (
+            <li className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">
+              No community notices have been published.
+            </li>
+          )}
+        </ul>
+      </section>
       <form onSubmit={post} className="space-y-3 p-4">
         <label htmlFor="update-text" className="sr-only">
           Write an update
