@@ -1,11 +1,23 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ImagePlus, X } from "lucide-react";
 import { AppShell, Avatar } from "@/components/abaji/AppShell";
 import { Button } from "@/components/ui/button";
 import { useAccount } from "@/lib/account";
-import { createSharedUpdate, deleteSharedUpdate, useWorkspace } from "@/lib/community-store";
+import {
+  createSharedUpdate,
+  deleteSharedUpdate,
+  getStatusMediaUrl,
+  useWorkspace,
+} from "@/lib/community-store";
 import type { StatusUpdate } from "@/lib/abaji-data";
+import { compressImage } from "@/lib/chat-store";
+
+type StatusMedia = {
+  blob: Blob;
+  mimeType: "image/jpeg" | "video/mp4";
+  previewUrl: string;
+};
 
 export const Route = createFileRoute("/updates")({
   head: () => ({
@@ -31,15 +43,24 @@ function Updates() {
   const workspace = useWorkspace(ownerId);
   const [open, setOpen] = useState<StatusUpdate | null>(null);
   const [text, setText] = useState("");
+  const [media, setMedia] = useState<StatusMedia | null>(null);
+  const [openPhoto, setOpenPhoto] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const mediaInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
-  const live = workspace.updates.filter((update) => now - update.postedAt < 24 * 3600e3);
+  useEffect(() => {
+    if (media?.mimeType !== "video/mp4") return;
+    return () => URL.revokeObjectURL(media.previewUrl);
+  }, [media]);
+  const live = workspace.updates.filter(
+    (update) => now < (update.expiresAt ?? update.postedAt + 24 * 3600e3),
+  );
 
   const post = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -47,12 +68,62 @@ function Updates() {
     setBusy(true);
     try {
       if (!ownerId) throw new Error("Sign in to post an update.");
-      await createSharedUpdate(ownerId, { author: signedInAccount?.name ?? "", text });
+      await createSharedUpdate(ownerId, {
+        author: signedInAccount?.name ?? "",
+        text,
+        ...(media ? { mediaBlob: media.blob, mediaType: media.mimeType } : {}),
+      });
       setText("");
+      setMedia(null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not post this update.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const chooseMedia = async (file?: File) => {
+    if (!file) return;
+    setError("");
+    if (!file.type.startsWith("image/") && file.type !== "video/mp4") {
+      setError("Choose an image or MP4 video.");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setError("Choose media smaller than 10 MB.");
+      return;
+    }
+    try {
+      if (file.type === "video/mp4") {
+        setMedia({
+          blob: file,
+          mimeType: "video/mp4",
+          previewUrl: URL.createObjectURL(file),
+        });
+      } else {
+        const previewUrl = await compressImage(file);
+        const blob = await fetch(previewUrl).then((response) => response.blob());
+        setMedia({ blob, mimeType: "image/jpeg", previewUrl });
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not prepare this media.");
+    }
+  };
+
+  const openUpdate = async (update: StatusUpdate) => {
+    setOpen(update);
+    setOpenPhoto("");
+    setError("");
+    if (!update.mediaPath) return;
+    try {
+      setOpenPhoto(
+        await getStatusMediaUrl(
+          update.mediaPath,
+          update.expiresAt ?? update.postedAt + 24 * 3600e3,
+        ),
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not open this update photo.");
     }
   };
 
@@ -81,11 +152,61 @@ function Updates() {
           rows={3}
           className="w-full resize-y rounded-xl border bg-card p-3"
         />
+        <input
+          ref={mediaInput}
+          type="file"
+          accept="image/*,video/mp4"
+          className="sr-only"
+          aria-label="Choose update photo or video"
+          onChange={(event) => {
+            void chooseMedia(event.target.files?.[0]);
+            event.target.value = "";
+          }}
+        />
+        {media && (
+          <div className="relative w-fit">
+            {media.mimeType === "video/mp4" ? (
+              <video
+                src={media.previewUrl}
+                controls
+                preload="metadata"
+                aria-label="Update video preview"
+                className="max-h-40 rounded-xl"
+              />
+            ) : (
+              <img
+                src={media.previewUrl}
+                alt="Update photo preview"
+                className="max-h-40 rounded-xl"
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => setMedia(null)}
+              aria-label="Remove status media"
+              className="absolute right-2 top-2 rounded-full bg-background/90 p-1"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+        )}
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs text-muted-foreground">{text.length}/700</span>
-          <Button type="submit" disabled={!ownerId || busy} className="rounded-full">
-            {busy ? "Posting…" : "Post update"}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!ownerId || busy}
+              onClick={() => mediaInput.current?.click()}
+              aria-label="Add photo or video to update"
+            >
+              <ImagePlus className="size-4" />
+              Media
+            </Button>
+            <Button type="submit" disabled={!ownerId || busy} className="rounded-full">
+              {busy ? "Posting…" : "Post update"}
+            </Button>
+          </div>
         </div>
         {!ownerId && (
           <Link to="/welcome" className="text-sm font-medium text-primary underline">
@@ -103,7 +224,7 @@ function Updates() {
           <li key={update.id}>
             <button
               type="button"
-              onClick={() => setOpen(update)}
+              onClick={() => void openUpdate(update)}
               className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted"
             >
               <span className="rounded-full p-0.5 ring-2 ring-primary">
@@ -111,7 +232,12 @@ function Updates() {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold">{update.author}</span>
-                <span className="block truncate text-sm text-muted-foreground">{update.text}</span>
+                <span className="block truncate text-sm text-muted-foreground">
+                  {update.mediaPath
+                    ? `${update.mediaType === "video/mp4" ? "Video" : "Photo"} · `
+                    : ""}
+                  {update.text}
+                </span>
                 <span className="text-xs text-muted-foreground">
                   {Math.max(0, Math.floor((now - update.postedAt) / 3600e3))}h ago
                 </span>
@@ -163,9 +289,25 @@ function Updates() {
               </button>
             </div>
           </div>
-          <p className="m-auto max-w-md text-center font-display text-3xl font-bold leading-snug">
-            {open.text}
-          </p>
+          <div className="m-auto flex max-h-[75dvh] w-full max-w-md flex-col items-center gap-5 overflow-y-auto">
+            {open.mediaPath &&
+              (open.mediaType === "video/mp4" ? (
+                <video
+                  src={openPhoto}
+                  controls
+                  preload="metadata"
+                  aria-label="Video shared in this update"
+                  className="max-h-[55dvh] max-w-full rounded-xl"
+                />
+              ) : (
+                <img
+                  src={openPhoto}
+                  alt="Photo shared in this update"
+                  className="max-h-[55dvh] max-w-full rounded-xl object-contain"
+                />
+              ))}
+            <p className="text-center font-display text-3xl font-bold leading-snug">{open.text}</p>
+          </div>
           {error && (
             <p role="alert" className="rounded-lg bg-background/15 p-3 text-sm">
               {error}

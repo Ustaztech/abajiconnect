@@ -76,6 +76,9 @@ const StatusUpdateSchema = z.object({
   initials: z.string(),
   text: z.string(),
   postedAt: z.number(),
+  expiresAt: z.number().optional(),
+  mediaPath: z.string().optional(),
+  mediaType: z.enum(["image/jpeg", "video/mp4"]).optional(),
 });
 const EmergencyContactSchema = z
   .object({
@@ -334,6 +337,15 @@ async function refreshSharedWorkspace(ownerId: string | null) {
     initials: initialsFor(update.author_name),
     text: update.text,
     postedAt: new Date(update.created_at).getTime(),
+    expiresAt: new Date(update.expires_at).getTime(),
+    ...(update.media_path
+      ? {
+          mediaPath: update.media_path,
+          mediaType: update.media_path.endsWith(".mp4")
+            ? ("video/mp4" as const)
+            : ("image/jpeg" as const),
+        }
+      : {}),
   }));
 
   const local = readWorkspace(workspaceId);
@@ -933,13 +945,15 @@ export function createUpdate(ownerId: string, input: { author: string; text: str
   const author = input.author.trim();
   const text = input.text.trim();
   if (!author || !text) throw new Error("Write an update before posting.");
+  const postedAt = Date.now();
   const update: StatusUpdate = {
     id: crypto.randomUUID(),
     authorId: ownerId,
     author,
     initials: initialsFor(author),
     text: text.slice(0, 700),
-    postedAt: Date.now(),
+    postedAt,
+    expiresAt: postedAt + 24 * 3600e3,
   };
   const workspace = readWorkspace(ownerId);
   const activeUpdates = workspace.updates.filter(
@@ -949,16 +963,48 @@ export function createUpdate(ownerId: string, input: { author: string; text: str
   return update;
 }
 
-export async function createSharedUpdate(ownerId: string, input: { author: string; text: string }) {
+export async function createSharedUpdate(
+  ownerId: string,
+  input: { author: string; text: string; mediaBlob?: Blob; mediaType?: "image/jpeg" | "video/mp4" },
+) {
   const author = input.author.trim();
   const text = input.text.trim().slice(0, 700);
   if (!author || !text) throw new Error("Write an update before posting.");
+  if (input.mediaBlob && !input.mediaType) {
+    throw new Error("Choose a supported photo or MP4 video.");
+  }
+  if (input.mediaBlob && input.mediaBlob.size > 10 * 1024 * 1024) {
+    throw new Error("Choose a status video smaller than 10 MB.");
+  }
+  const id = crypto.randomUUID();
+  let mediaPath: string | null = null;
+  if (input.mediaBlob && input.mediaType) {
+    const extension = input.mediaType === "video/mp4" ? "mp4" : "jpg";
+    mediaPath = `status/${ownerId}/${id}.${extension}`;
+    const { error: uploadError } = await supabase.storage
+      .from("community-media")
+      .upload(mediaPath, input.mediaBlob, { contentType: input.mediaType });
+    if (uploadError) throw uploadError;
+  }
   const { data, error } = await supabase
     .from("status_updates")
-    .insert({ author_id: ownerId, author_name: author, text })
+    .insert({ id, author_id: ownerId, author_name: author, text, media_path: mediaPath })
     .select("*")
     .single();
-  if (error) throw error;
+  if (error) {
+    if (mediaPath) {
+      const { error: cleanupError } = await supabase.storage
+        .from("community-media")
+        .remove([mediaPath]);
+      if (cleanupError) {
+        throw new Error(
+          `Could not post this update (${error.message}); its uploaded photo could not be removed (${cleanupError.message}).`,
+          { cause: error },
+        );
+      }
+    }
+    throw error;
+  }
   const update: StatusUpdate = {
     id: data.id,
     authorId: data.author_id,
@@ -966,6 +1012,13 @@ export async function createSharedUpdate(ownerId: string, input: { author: strin
     initials: initialsFor(data.author_name),
     text: data.text,
     postedAt: new Date(data.created_at).getTime(),
+    expiresAt: new Date(data.expires_at).getTime(),
+    ...(data.media_path
+      ? {
+          mediaPath: data.media_path,
+          mediaType: input.mediaType,
+        }
+      : {}),
   };
   const workspace = readWorkspace(ownerId);
   rememberSharedId(ownerId, "updates", update.id);
@@ -982,6 +1035,19 @@ export function deleteUpdate(ownerId: string, updateId: string) {
 }
 
 export async function deleteSharedUpdate(ownerId: string, updateId: string) {
+  const { data: existing, error: lookupError } = await supabase
+    .from("status_updates")
+    .select("id,media_path")
+    .eq("id", updateId)
+    .single();
+  if (lookupError) throw lookupError;
+  if (!existing) throw new Error("This update could not be found.");
+  if (existing.media_path) {
+    const { error: removeError } = await supabase.storage
+      .from("community-media")
+      .remove([existing.media_path]);
+    if (removeError) throw removeError;
+  }
   const { data, error } = await supabase
     .from("status_updates")
     .delete()
@@ -995,4 +1061,14 @@ export async function deleteSharedUpdate(ownerId: string, updateId: string) {
     ...workspace,
     updates: workspace.updates.filter((update) => update.id !== updateId),
   });
+}
+
+export async function getStatusMediaUrl(mediaPath: string, expiresAt: number) {
+  const expiresIn = Math.min(3600, Math.floor((expiresAt - Date.now()) / 1000));
+  if (expiresIn < 1) throw new Error("This update has expired.");
+  const { data, error } = await supabase.storage
+    .from("community-media")
+    .createSignedUrl(mediaPath, expiresIn);
+  if (error) throw error;
+  return data.signedUrl;
 }

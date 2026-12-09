@@ -1,15 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WARDS } from "@/lib/abaji-data";
-const { upsertMessage } = vi.hoisted(() => ({ upsertMessage: vi.fn() }));
+const { upsertMessage, uploadMedia } = vi.hoisted(() => ({
+  upsertMessage: vi.fn(),
+  uploadMedia: vi.fn(),
+}));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: vi.fn(() => ({ upsert: upsertMessage })),
+    storage: {
+      from: vi.fn(() => ({ upload: uploadMedia })),
+    },
   },
 }));
 import {
   addCatalogItem,
   createBusiness,
   createChat,
+  createSharedUpdate,
   createUpdate,
   getWorkspace,
 } from "@/lib/community-store";
@@ -19,6 +26,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
   Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
+  vi.unstubAllGlobals();
 });
 
 describe("local workspace", () => {
@@ -78,6 +86,21 @@ describe("local workspace", () => {
     });
     expect(workspace.updates[0]?.text).toBe("Store is open.");
   });
+
+  it("rejects oversized status videos before upload", async () => {
+    const ownerId = crypto.randomUUID();
+    const video = new Blob([new Uint8Array(10 * 1024 * 1024 + 1)], { type: "video/mp4" });
+
+    await expect(
+      createSharedUpdate(ownerId, {
+        author: "Owner",
+        text: "Community event",
+        mediaBlob: video,
+        mediaType: "video/mp4",
+      }),
+    ).rejects.toThrow("Choose a status video smaller than 10 MB.");
+    expect(uploadMedia).not.toHaveBeenCalled();
+  });
 });
 
 describe("local messages", () => {
@@ -114,5 +137,38 @@ describe("local messages", () => {
       ),
     );
     await vi.waitFor(() => expect(getAllMessages(ownerId)[chatId]?.[0]?.status).toBe("sent"));
+  });
+
+  it("uploads a queued photo and stores only its private path in the shared message", async () => {
+    const ownerId = crypto.randomUUID();
+    const chatId = crypto.randomUUID();
+    upsertMessage.mockResolvedValue({ error: null });
+    uploadMedia.mockResolvedValue({ error: null });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        blob: vi.fn().mockResolvedValue(new Blob(["photo"], { type: "image/jpeg" })),
+      }),
+    );
+
+    const message = sendMessage(ownerId, chatId, {
+      type: "image",
+      dataUrl: "data:image/jpeg;base64,cGhvdG8=",
+    });
+
+    await vi.waitFor(() => expect(uploadMedia).toHaveBeenCalled());
+    await vi.waitFor(() => expect(upsertMessage).toHaveBeenCalled());
+    expect(uploadMedia).toHaveBeenCalledWith(
+      `${ownerId}/${chatId}/${message.id}.jpg`,
+      expect.any(Blob),
+      { contentType: "image/jpeg", upsert: true },
+    );
+    expect(upsertMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        media_path: `${ownerId}/${chatId}/${message.id}.jpg`,
+        body: { type: "image", path: `${ownerId}/${chatId}/${message.id}.jpg` },
+      }),
+      expect.anything(),
+    );
   });
 });

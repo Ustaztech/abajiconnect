@@ -1,7 +1,25 @@
 import { Link } from "@tanstack/react-router";
-import { MessageCircle, CircleDot, Store, BookUser, UserRound, WifiOff } from "lucide-react";
+import {
+  BookUser,
+  CircleDot,
+  Menu,
+  MessageCircle,
+  Shield,
+  Store,
+  UserRound,
+  WifiOff,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { useOnline } from "@/lib/use-online";
+import { Button } from "@/components/ui/button";
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 
 const NAV = [
   { to: "/chats", label: "Chats", icon: MessageCircle },
@@ -9,6 +27,7 @@ const NAV = [
   { to: "/market", label: "Market", icon: Store },
   { to: "/directory", label: "Directory", icon: BookUser },
   { to: "/profile", label: "Profile", icon: UserRound },
+  { to: "/admin", label: "Admin panel", icon: Shield },
 ] as const;
 
 export function OfflineBanner() {
@@ -19,9 +38,65 @@ export function OfflineBanner() {
       role="status"
       className="flex items-center gap-2 bg-warning px-4 py-2 text-sm font-medium text-warning-foreground"
     >
-      <WifiOff className="size-4 shrink-0" aria-hidden /> You're offline. This app saves your
-      changes on this device; cross-account sync isn't connected yet.
+      <WifiOff className="size-4 shrink-0" aria-hidden />
+      You're offline. Messages stay queued on this device and will sync when you're back online.
     </div>
+  );
+}
+
+function NavigationLinks({ mobile = false }: { mobile?: boolean }) {
+  return (
+    <ul className="space-y-1">
+      {NAV.map(({ to, label, icon: Icon }) => {
+        const link = (
+          <Link
+            to={to}
+            activeOptions={{ exact: to === "/chats" }}
+            className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-primary/10 data-[status=active]:text-primary"
+          >
+            <Icon className="size-5 shrink-0" aria-hidden />
+            {label}
+          </Link>
+        );
+        return <li key={to}>{mobile ? <SheetClose asChild>{link}</SheetClose> : link}</li>;
+      })}
+    </ul>
+  );
+}
+
+export function DesktopSidebar() {
+  return (
+    <aside className="hidden w-60 shrink-0 flex-col border-r bg-card p-4 md:flex">
+      <Link to="/chats" className="mb-8 flex items-center gap-3 px-2 py-3">
+        <span className="grid size-10 place-items-center rounded-2xl bg-primary text-primary-foreground">
+          <MessageCircle className="size-5" aria-hidden />
+        </span>
+        <span className="font-display text-lg font-bold tracking-tight">Abaji Connect</span>
+      </Link>
+      <nav aria-label="Main navigation" className="flex-1">
+        <NavigationLinks />
+      </nav>
+    </aside>
+  );
+}
+
+export function MobileNavigationButton() {
+  return (
+    <Sheet>
+      <SheetTrigger asChild>
+        <Button type="button" variant="ghost" size="icon" aria-label="Open navigation">
+          <Menu className="size-5" />
+        </Button>
+      </SheetTrigger>
+      <SheetContent side="left" className="w-72">
+        <SheetHeader className="mb-6 text-left">
+          <SheetTitle className="font-display">Abaji Connect</SheetTitle>
+        </SheetHeader>
+        <nav aria-label="Main navigation">
+          <NavigationLinks mobile />
+        </nav>
+      </SheetContent>
+    </Sheet>
   );
 }
 
@@ -73,36 +148,23 @@ export function AppShell({
   children: ReactNode;
 }) {
   return (
-    <div className="mx-auto flex min-h-dvh max-w-2xl flex-col bg-background md:border-x">
-      <header className="sticky top-0 z-20 bg-header text-header-foreground">
-        <div className="flex h-14 items-center justify-between px-4">
-          <h1 className="font-display text-xl font-bold tracking-tight">{title}</h1>
-          {action}
-        </div>
-        <OfflineBanner />
-      </header>
-      <main className="flex-1 pb-20">{children}</main>
-      <nav
-        aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-2xl border-t bg-card md:border-x"
-      >
-        <ul className="grid grid-cols-5">
-          {NAV.map(({ to, label, icon: Icon }) => (
-            <li key={to}>
-              <Link
-                to={to}
-                activeOptions={{ exact: to === "/chats" }}
-                className="group flex flex-col items-center gap-1 py-2 text-xs text-muted-foreground data-[status=active]:font-semibold data-[status=active]:text-primary"
-              >
-                <span className="rounded-full px-4 py-1 group-data-[status=active]:bg-primary/15">
-                  <Icon className="size-5" aria-hidden />
-                </span>
-                {label}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </nav>
+    <div className="mx-auto flex min-h-dvh max-w-screen-xl bg-background md:border-x">
+      <DesktopSidebar />
+      <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col bg-background md:min-w-0 md:flex-1">
+        <header className="sticky top-0 z-20 bg-header text-header-foreground">
+          <div className="flex h-14 items-center gap-2 px-3 sm:px-4">
+            <div className="md:hidden">
+              <MobileNavigationButton />
+            </div>
+            <h1 className="min-w-0 flex-1 truncate font-display text-xl font-bold tracking-tight">
+              {title}
+            </h1>
+            {action}
+          </div>
+          <OfflineBanner />
+        </header>
+        <main className="flex-1">{children}</main>
+      </div>
     </div>
   );
 }

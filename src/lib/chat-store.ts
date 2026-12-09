@@ -5,12 +5,19 @@ import { supabase } from "@/integrations/supabase/client";
 export type MsgStatus = "saved" | "pending" | "failed" | "sent" | "delivered" | "read";
 export type MsgBody =
   | { type: "text"; text: string }
-  | { type: "voice"; durationSec: number; peaks: number[]; url?: string | undefined }
+  | {
+      type: "voice";
+      durationSec: number;
+      peaks: number[];
+      url?: string | undefined;
+      path?: string | undefined;
+    }
   | {
       type: "image";
       dataUrl?: string | undefined;
       url?: string | undefined;
       caption?: string | undefined;
+      path?: string | undefined;
     }
   | {
       type: "product";
@@ -32,6 +39,7 @@ export interface Message {
 }
 
 const KEY_PREFIX = "abaji.messages.v2:";
+const MEDIA_BUCKET = "community-media";
 type State = Record<string, Message[]>;
 const MessageSchema = z.object({
   id: z.string().uuid(),
@@ -46,12 +54,14 @@ const MessageSchema = z.object({
       durationSec: z.number(),
       peaks: z.array(z.number()),
       url: z.string().optional(),
+      path: z.string().optional(),
     }),
     z.object({
       type: z.literal("image"),
       dataUrl: z.string().optional(),
       url: z.string().optional(),
       caption: z.string().optional(),
+      path: z.string().optional(),
     }),
     z.object({
       type: z.literal("product"),
@@ -144,11 +154,16 @@ function mapRemoteMessage(
     sender_id: string;
     created_at: string;
     body: unknown;
+    media_path?: string | null;
   },
   ownerId: string,
 ): Message {
   const body = MessageSchema.shape.body.safeParse(row.body);
   if (!body.success) throw new Error(`Message ${row.client_id} has an invalid body.`);
+  const parsedBody =
+    row.media_path && (body.data.type === "image" || body.data.type === "voice") && !body.data.path
+      ? { ...body.data, path: row.media_path }
+      : body.data;
   return {
     id: row.client_id,
     chatId: row.chat_id,
@@ -156,20 +171,102 @@ function mapRemoteMessage(
     senderId: row.sender_id,
     at: new Date(row.created_at).getTime(),
     status: row.sender_id === ownerId ? "sent" : "saved",
-    body: body.data,
+    body: parsedBody,
+  };
+}
+
+async function attachSignedMediaUrls(messages: Message[]) {
+  const paths = [
+    ...new Set(
+      messages.flatMap((message) =>
+        message.body.type === "image" || message.body.type === "voice"
+          ? [message.body.path].filter((path): path is string => Boolean(path))
+          : [],
+      ),
+    ),
+  ];
+  if (!paths.length) return messages;
+  const signedUrls = new Map<string, string>();
+  for (let index = 0; index < paths.length; index += 100) {
+    const { data, error } = await supabase.storage
+      .from(MEDIA_BUCKET)
+      .createSignedUrls(paths.slice(index, index + 100), 3600);
+    if (error) throw error;
+    for (const media of data) {
+      if (media.path && media.signedUrl) signedUrls.set(media.path, media.signedUrl);
+    }
+  }
+
+  return messages.map((message) => {
+    if (message.body.type !== "image" && message.body.type !== "voice") return message;
+    const path = message.body.path;
+    if (!path) return message;
+    const url = signedUrls.get(path);
+    if (!url) throw new Error("A shared attachment could not be opened.");
+    return { ...message, body: { ...message.body, url } };
+  });
+}
+
+async function prepareRemoteMessage(ownerId: string, chatId: string, message: Message) {
+  const body = message.body;
+  if (body.type === "image" && body.dataUrl && !body.path) {
+    const blob = await fetch(body.dataUrl).then((response) => response.blob());
+    const path = `${ownerId}/${chatId}/${message.id}.jpg`;
+    const { error } = await supabase.storage.from(MEDIA_BUCKET).upload(path, blob, {
+      contentType: blob.type || "image/jpeg",
+      upsert: true,
+    });
+    if (error) throw error;
+    return {
+      body: {
+        type: "image" as const,
+        path,
+        ...(body.caption ? { caption: body.caption } : {}),
+      },
+      mediaPath: path,
+    };
+  }
+  if (body.type === "voice" && body.url?.startsWith("data:") && !body.path) {
+    const blob = await fetch(body.url).then((response) => response.blob());
+    const extension = blob.type.includes("mp4")
+      ? "m4a"
+      : blob.type.includes("ogg")
+        ? "ogg"
+        : "webm";
+    const path = `${ownerId}/${chatId}/${message.id}.${extension}`;
+    const { error } = await supabase.storage.from(MEDIA_BUCKET).upload(path, blob, {
+      contentType: blob.type.split(";")[0] || "audio/webm",
+      upsert: true,
+    });
+    if (error) throw error;
+    return {
+      body: {
+        type: "voice" as const,
+        durationSec: body.durationSec,
+        peaks: body.peaks,
+        path,
+      },
+      mediaPath: path,
+    };
+  }
+  return {
+    body,
+    mediaPath: body.type === "image" || body.type === "voice" ? (body.path ?? null) : null,
   };
 }
 
 async function loadSharedMessages(ownerId: string, chatId: string) {
   const { data: rows, error } = await supabase
     .from("messages")
-    .select("id,client_id,chat_id,sender_id,created_at,body")
+    .select("id,client_id,chat_id,sender_id,created_at,body,media_path")
     .eq("chat_id", chatId)
     .order("created_at", { ascending: false })
     .limit(500);
   if (error) throw error;
 
-  const messages = [...rows].reverse().map((row) => mapRemoteMessage(row, ownerId));
+  const messages = await attachSignedMediaUrls(
+    [...rows].reverse().map((row) => mapRemoteMessage(row, ownerId)),
+  );
   const { data: receipts, error: receiptsError } = rows.length
     ? await supabase
         .from("message_receipts")
@@ -220,7 +317,7 @@ export async function refreshMessageSummaries(ownerId: string, chatIds: string[]
   if (!chatIds.length) return;
   const { data: rows, error } = await supabase
     .from("messages")
-    .select("id,client_id,chat_id,sender_id,created_at,body")
+    .select("id,client_id,chat_id,sender_id,created_at,body,media_path")
     .in("chat_id", chatIds)
     .order("created_at", { ascending: false })
     .limit(2000);
@@ -254,20 +351,30 @@ async function flushOutbox(ownerId: string, chatId?: string) {
     );
     let hasError = false;
     for (const { chatId: pendingChatId, message } of pending) {
-      const { error } = await supabase.from("messages").upsert(
-        {
-          chat_id: pendingChatId,
-          sender_id: ownerId,
-          client_id: message.id,
-          kind: message.body.type,
-          body: message.body,
-        },
-        { onConflict: "client_id", ignoreDuplicates: true },
-      );
-      if (error) {
+      let writeError: { code?: string; message: string } | null = null;
+      try {
+        const payload = await prepareRemoteMessage(ownerId, pendingChatId, message);
+        const { error } = await supabase.from("messages").upsert(
+          {
+            chat_id: pendingChatId,
+            sender_id: ownerId,
+            client_id: message.id,
+            kind: message.body.type,
+            body: payload.body,
+            media_path: payload.mediaPath,
+          },
+          { onConflict: "client_id", ignoreDuplicates: true },
+        );
+        if (error) writeError = error;
+      } catch (error) {
+        writeError = {
+          message: error instanceof Error ? error.message : "Could not upload this attachment.",
+        };
+      }
+      if (writeError) {
         hasError = true;
         const permanent =
-          error.code === "42501" || error.code === "23514" || error.code === "22001";
+          writeError.code === "42501" || writeError.code === "23514" || writeError.code === "22001";
         const state = readState(ownerId);
         commit(ownerId, {
           ...state,
@@ -280,8 +387,8 @@ async function flushOutbox(ownerId: string, chatId?: string) {
         setSyncError(
           ownerId,
           permanent
-            ? `Message could not be sent: ${error.message}`
-            : "Messages are waiting for a connection and will retry automatically.",
+            ? `Message could not be sent: ${writeError.message}`
+            : `Message sync is waiting: ${writeError.message}`,
         );
         if (permanent) continue;
         return;

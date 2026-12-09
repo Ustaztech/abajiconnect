@@ -19,7 +19,6 @@ import { AppShell } from "@/components/abaji/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { checkAdminAccess } from "@/lib/admin-access";
@@ -66,6 +65,7 @@ const SECTIONS = [
   { value: "contacts", label: "Emergency contacts", icon: Phone, adminOnly: true },
   { value: "notifications", label: "Email", icon: Mail, adminOnly: true },
 ] as const;
+type AdminSection = (typeof SECTIONS)[number]["value"];
 
 function AdminPanel() {
   const access = Route.useLoaderData();
@@ -103,6 +103,7 @@ const EMPTY_ADMIN_DATA: AdminData = {
 };
 
 function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
+  const [section, setSection] = useState<AdminSection>("overview");
   const [data, setData] = useState<AdminData>(EMPTY_ADMIN_DATA);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -310,252 +311,274 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
           </p>
         )}
 
-        <Tabs defaultValue="overview">
-          <TabsList
-            aria-label="Admin sections"
-            className="h-auto w-full flex-wrap justify-start gap-1"
+        <div className="grid gap-4 md:grid-cols-[14rem_minmax(0,1fr)]">
+          <nav
+            aria-label="Admin navigation"
+            className="h-fit rounded-xl border bg-card p-2 md:sticky md:top-20"
           >
-            {sections.map(({ value, label, icon: Icon }) => (
-              <TabsTrigger key={value} value={value} className="px-3">
-                <Icon className="mr-1.5 size-4" aria-hidden />
-                {label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          <TabsContent value="overview" className="space-y-3">
-            <StatusCard
-              title="Role authorization"
-              status="Connected"
-              description="Access was checked server-side against the signed-in Supabase user."
-              icon={<Shield className="size-5" aria-hidden />}
-            />
-            <StatusCard
-              title="Community records"
-              status="Connected"
-              description={`${data.businesses.length} businesses · ${data.artisans.length} artisans · ${data.updates.length} updates`}
-              icon={<BriefcaseBusiness className="size-5" aria-hidden />}
-            />
-            <StatusCard
-              title="Pending verification"
-              status={`${data.businesses.filter((item) => item.review_status === "pending").length + data.artisans.filter((item) => item.review_status === "pending").length}`}
-              description="Business and artisan listings remain private until approved."
-              icon={<Mail className="size-5" aria-hidden />}
-            />
-          </TabsContent>
-          <TabsContent value="roles" className="space-y-4">
-            <Card>
-              <CardHeader>
-                <CardTitle>Assign a role</CardTitle>
-                <CardDescription>
-                  Use the Supabase Auth user UUID. Roles never use email addresses or passwords.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <form onSubmit={(event) => void saveRole(event)} className="flex flex-wrap gap-2">
-                  <input
-                    required
-                    value={userId}
-                    onChange={(event) => setUserId(event.target.value)}
-                    placeholder="Supabase user UUID"
-                    aria-label="Supabase user UUID"
-                    className="min-w-0 flex-1 rounded-lg border bg-card px-3 py-2"
-                  />
-                  <select
-                    value={newRole}
-                    onChange={(event) =>
-                      setNewRole(event.target.value as "admin" | "moderator" | "user")
-                    }
-                    aria-label="Role"
-                    className="rounded-lg border bg-card px-3 py-2"
+            <p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Admin sections
+            </p>
+            <ul className="grid grid-cols-2 gap-1 md:grid-cols-1">
+              {sections.map(({ value, label, icon: Icon }) => (
+                <li key={value}>
+                  <button
+                    type="button"
+                    aria-current={section === value ? "page" : undefined}
+                    onClick={() => setSection(value)}
+                    className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${section === value ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
                   >
-                    <option value="admin">Admin</option>
-                    <option value="moderator">Moderator</option>
-                    <option value="user">User</option>
-                  </select>
-                  <Button type="submit" disabled={busy !== ""}>
-                    <Plus className="size-4" /> Assign
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
-            <ul className="space-y-2">
-              {data.roles.map((entry) => (
-                <li key={`${entry.user_id}:${entry.role}`}>
-                  <Card>
-                    <CardContent className="flex items-center justify-between gap-3 p-3">
-                      <div className="min-w-0">
-                        <p className="break-all font-mono text-sm">{entry.user_id}</p>
-                        <Badge variant="secondary" className="mt-1 capitalize">
-                          {entry.role}
-                        </Badge>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Remove ${entry.role} role`}
-                        disabled={busy !== ""}
-                        onClick={() => void removeRole(entry)}
-                      >
-                        <Trash2 className="size-4" />
-                      </Button>
-                    </CardContent>
-                  </Card>
+                    <Icon className="size-4 shrink-0" aria-hidden />
+                    {label}
+                  </button>
                 </li>
               ))}
             </ul>
-          </TabsContent>
-          <TabsContent value="businesses">
-            <ModerationList
-              title="Business verification"
-              empty="No businesses are waiting for review."
-              entries={data.businesses
-                .filter((item) => item.review_status === "pending")
-                .map((item) => ({
-                  id: item.id,
-                  title: item.name,
-                  detail: `${item.category} · ${item.ward}`,
-                  about: item.about,
-                }))}
-              busy={busy}
-              onApprove={(id) => void moderateBusiness(id, true)}
-              onReject={(id) => void moderateBusiness(id, false)}
-            />
-          </TabsContent>
-          <TabsContent value="directory">
-            <ModerationList
-              title="Artisan verification"
-              empty="No directory listings are waiting for review."
-              entries={data.artisans
-                .filter((item) => item.review_status === "pending")
-                .map((item) => ({
-                  id: item.id,
-                  title: item.name,
-                  detail: `${item.trade} · ${item.ward}`,
-                  about: item.about,
-                }))}
-              busy={busy}
-              onApprove={(id) => void moderateArtisan(id, true)}
-              onReject={(id) => void moderateArtisan(id, false)}
-            />
-          </TabsContent>
-          <TabsContent value="updates">
-            <ul className="space-y-2">
-              {data.updates.map((update) => (
-                <li key={update.id}>
-                  <Card>
-                    <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 p-4">
-                      <div className="min-w-0">
-                        <CardTitle className="text-base">{update.author_name}</CardTitle>
-                        <CardDescription className="mt-1 break-words">
-                          {update.text}
-                        </CardDescription>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label="Remove update"
-                        disabled={busy !== ""}
-                        onClick={() => void deleteUpdate(update.id)}
-                      >
-                        <Trash2 className="size-4" />
-                      </Button>
-                    </CardHeader>
-                  </Card>
-                </li>
-              ))}
-              {data.updates.length === 0 && (
-                <li className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-                  No active community updates.
-                </li>
-              )}
-            </ul>
-          </TabsContent>
-          <TabsContent value="contacts" className="space-y-4">
-            <Card>
-              <CardHeader>
-                <CardTitle>Add emergency contact</CardTitle>
-                <CardDescription>
-                  Only administrators can change shared emergency contacts.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <form onSubmit={(event) => void saveContact(event)} className="space-y-3">
-                  <input
-                    required
-                    maxLength={100}
-                    value={contactName}
-                    onChange={(event) => setContactName(event.target.value)}
-                    placeholder="Contact name"
-                    aria-label="Contact name"
-                    className="w-full rounded-lg border bg-card px-3 py-2"
-                  />
-                  <input
-                    required
-                    type="tel"
-                    maxLength={32}
-                    value={contactPhone}
-                    onChange={(event) => setContactPhone(event.target.value)}
-                    placeholder="Phone number"
-                    aria-label="Phone number"
-                    className="w-full rounded-lg border bg-card px-3 py-2"
-                  />
-                  <input
-                    maxLength={300}
-                    value={contactNote}
-                    onChange={(event) => setContactNote(event.target.value)}
-                    placeholder="Note (optional)"
-                    aria-label="Note"
-                    className="w-full rounded-lg border bg-card px-3 py-2"
-                  />
-                  <Button type="submit" disabled={busy !== ""}>
-                    <Plus className="size-4" /> Add contact
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
-            <ul className="space-y-2">
-              {data.contacts.map((contact) => (
-                <li key={contact.id}>
-                  <Card>
-                    <CardContent className="flex items-center justify-between gap-3 p-3">
-                      <div>
-                        <p className="font-semibold">{contact.name}</p>
-                        <p className="text-sm text-muted-foreground">
-                          {contact.phone}
-                          {contact.note ? ` · ${contact.note}` : ""}
-                        </p>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Remove ${contact.name}`}
-                        disabled={busy !== ""}
-                        onClick={() => void removeContact(contact.id)}
-                      >
-                        <Trash2 className="size-4" />
-                      </Button>
-                    </CardContent>
-                  </Card>
-                </li>
-              ))}
-            </ul>
-          </TabsContent>
-          <TabsContent value="notifications" className="space-y-3">
-            <ConfigurationNotice
-              title="Moderation email notifications"
-              description="Moderation is connected, but outbound email delivery is not configured."
-              requirement="Required: a verified sender and server-side RESEND_API_KEY"
-            />
-            <ConfigurationNotice
-              title="Admin announcements"
-              description="Bulk email is disabled until Resend is configured server-side and eligible recipients can be selected using an explicit preference."
-              requirement="Required: RESEND_API_KEY, a verified sender, and recipient preferences"
-            />
-          </TabsContent>
-        </Tabs>
+          </nav>
+          <div className="min-w-0 space-y-4">
+            <section aria-label="Overview" hidden={section !== "overview"} className="space-y-3">
+              <StatusCard
+                title="Role authorization"
+                status="Connected"
+                description="Access was checked server-side against the signed-in Supabase user."
+                icon={<Shield className="size-5" aria-hidden />}
+              />
+              <StatusCard
+                title="Community records"
+                status="Connected"
+                description={`${data.businesses.length} businesses · ${data.artisans.length} artisans · ${data.updates.length} updates`}
+                icon={<BriefcaseBusiness className="size-5" aria-hidden />}
+              />
+              <StatusCard
+                title="Pending verification"
+                status={`${data.businesses.filter((item) => item.review_status === "pending").length + data.artisans.filter((item) => item.review_status === "pending").length}`}
+                description="Business and artisan listings remain private until approved."
+                icon={<Mail className="size-5" aria-hidden />}
+              />
+            </section>
+            <section aria-label="User roles" hidden={section !== "roles"} className="space-y-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Assign a role</CardTitle>
+                  <CardDescription>
+                    Use the Supabase Auth user UUID. Roles never use email addresses or passwords.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={(event) => void saveRole(event)} className="flex flex-wrap gap-2">
+                    <input
+                      required
+                      value={userId}
+                      onChange={(event) => setUserId(event.target.value)}
+                      placeholder="Supabase user UUID"
+                      aria-label="Supabase user UUID"
+                      className="min-w-0 flex-1 rounded-lg border bg-card px-3 py-2"
+                    />
+                    <select
+                      value={newRole}
+                      onChange={(event) =>
+                        setNewRole(event.target.value as "admin" | "moderator" | "user")
+                      }
+                      aria-label="Role"
+                      className="rounded-lg border bg-card px-3 py-2"
+                    >
+                      <option value="admin">Admin</option>
+                      <option value="moderator">Moderator</option>
+                      <option value="user">User</option>
+                    </select>
+                    <Button type="submit" disabled={busy !== ""}>
+                      <Plus className="size-4" /> Assign
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+              <ul className="space-y-2">
+                {data.roles.map((entry) => (
+                  <li key={`${entry.user_id}:${entry.role}`}>
+                    <Card>
+                      <CardContent className="flex items-center justify-between gap-3 p-3">
+                        <div className="min-w-0">
+                          <p className="break-all font-mono text-sm">{entry.user_id}</p>
+                          <Badge variant="secondary" className="mt-1 capitalize">
+                            {entry.role}
+                          </Badge>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Remove ${entry.role} role`}
+                          disabled={busy !== ""}
+                          onClick={() => void removeRole(entry)}
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </CardContent>
+                    </Card>
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <section aria-label="Businesses" hidden={section !== "businesses"}>
+              <ModerationList
+                title="Business verification"
+                empty="No businesses are waiting for review."
+                entries={data.businesses
+                  .filter((item) => item.review_status === "pending")
+                  .map((item) => ({
+                    id: item.id,
+                    title: item.name,
+                    detail: `${item.category} · ${item.ward}`,
+                    about: item.about,
+                  }))}
+                busy={busy}
+                onApprove={(id) => void moderateBusiness(id, true)}
+                onReject={(id) => void moderateBusiness(id, false)}
+              />
+            </section>
+            <section aria-label="Artisans" hidden={section !== "directory"}>
+              <ModerationList
+                title="Artisan verification"
+                empty="No directory listings are waiting for review."
+                entries={data.artisans
+                  .filter((item) => item.review_status === "pending")
+                  .map((item) => ({
+                    id: item.id,
+                    title: item.name,
+                    detail: `${item.trade} · ${item.ward}`,
+                    about: item.about,
+                  }))}
+                busy={busy}
+                onApprove={(id) => void moderateArtisan(id, true)}
+                onReject={(id) => void moderateArtisan(id, false)}
+              />
+            </section>
+            <section aria-label="Updates" hidden={section !== "updates"}>
+              <ul className="space-y-2">
+                {data.updates.map((update) => (
+                  <li key={update.id}>
+                    <Card>
+                      <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 p-4">
+                        <div className="min-w-0">
+                          <CardTitle className="text-base">{update.author_name}</CardTitle>
+                          <CardDescription className="mt-1 break-words">
+                            {update.text}
+                          </CardDescription>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Remove update"
+                          disabled={busy !== ""}
+                          onClick={() => void deleteUpdate(update.id)}
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </CardHeader>
+                    </Card>
+                  </li>
+                ))}
+                {data.updates.length === 0 && (
+                  <li className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+                    No active community updates.
+                  </li>
+                )}
+              </ul>
+            </section>
+            <section
+              aria-label="Emergency contacts"
+              hidden={section !== "contacts"}
+              className="space-y-4"
+            >
+              <Card>
+                <CardHeader>
+                  <CardTitle>Add emergency contact</CardTitle>
+                  <CardDescription>
+                    Only administrators can change shared emergency contacts.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={(event) => void saveContact(event)} className="space-y-3">
+                    <input
+                      required
+                      maxLength={100}
+                      value={contactName}
+                      onChange={(event) => setContactName(event.target.value)}
+                      placeholder="Contact name"
+                      aria-label="Contact name"
+                      className="w-full rounded-lg border bg-card px-3 py-2"
+                    />
+                    <input
+                      required
+                      type="tel"
+                      maxLength={32}
+                      value={contactPhone}
+                      onChange={(event) => setContactPhone(event.target.value)}
+                      placeholder="Phone number"
+                      aria-label="Phone number"
+                      className="w-full rounded-lg border bg-card px-3 py-2"
+                    />
+                    <input
+                      maxLength={300}
+                      value={contactNote}
+                      onChange={(event) => setContactNote(event.target.value)}
+                      placeholder="Note (optional)"
+                      aria-label="Note"
+                      className="w-full rounded-lg border bg-card px-3 py-2"
+                    />
+                    <Button type="submit" disabled={busy !== ""}>
+                      <Plus className="size-4" /> Add contact
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+              <ul className="space-y-2">
+                {data.contacts.map((contact) => (
+                  <li key={contact.id}>
+                    <Card>
+                      <CardContent className="flex items-center justify-between gap-3 p-3">
+                        <div>
+                          <p className="font-semibold">{contact.name}</p>
+                          <p className="text-sm text-muted-foreground">
+                            {contact.phone}
+                            {contact.note ? ` · ${contact.note}` : ""}
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Remove ${contact.name}`}
+                          disabled={busy !== ""}
+                          onClick={() => void removeContact(contact.id)}
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </CardContent>
+                    </Card>
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <section
+              aria-label="Email notifications"
+              hidden={section !== "notifications"}
+              className="space-y-3"
+            >
+              <ConfigurationNotice
+                title="Moderation email notifications"
+                description="Moderation is connected, but outbound email delivery is not configured."
+                requirement="Required: a verified sender and server-side RESEND_API_KEY"
+              />
+              <ConfigurationNotice
+                title="Admin announcements"
+                description="Bulk email is disabled until Resend is configured server-side and eligible recipients can be selected using an explicit preference."
+                requirement="Required: RESEND_API_KEY, a verified sender, and recipient preferences"
+              />
+            </section>
+          </div>
+        </div>
       </div>
     </AppShell>
   );

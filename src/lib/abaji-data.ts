@@ -59,6 +59,9 @@ export interface StatusUpdate {
   initials: string;
   text: string;
   postedAt: number;
+  expiresAt?: number | undefined;
+  mediaPath?: string | undefined;
+  mediaType?: "image/jpeg" | "video/mp4" | undefined;
 }
 
 export interface EmergencyContact {

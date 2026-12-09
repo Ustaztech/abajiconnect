@@ -210,3 +210,35 @@
 @keyframes bob { 0%,100% { transform: translateY(0) translateZ(60px); } 50% { transform: translateY(-14px) translateZ(60px); } }
 @media (max-width: 420px) { .float3d-a, .float3d-c { left: -20px; } .float3d-b { right: -20px; } }
 @media (prefers-reduced-motion: reduce) { .phone3d, .float3d { animation: none; } }
+
+[data-chat-theme="forest"] {
+  --chat: oklch(0.94 0.035 150);
+  --bubble-in: oklch(0.99 0.01 150);
+  --bubble-out: oklch(0.86 0.09 150);
+  --bubble-in-foreground: oklch(0.2 0.03 165);
+  --bubble-out-foreground: oklch(0.2 0.04 165);
+}
+
+[data-chat-theme="ocean"] {
+  --chat: oklch(0.95 0.025 230);
+  --bubble-in: oklch(0.99 0.01 230);
+  --bubble-out: oklch(0.87 0.08 230);
+  --bubble-in-foreground: oklch(0.2 0.03 240);
+  --bubble-out-foreground: oklch(0.2 0.04 240);
+}
+
+[data-chat-theme="sunset"] {
+  --chat: oklch(0.96 0.035 75);
+  --bubble-in: oklch(0.995 0.01 75);
+  --bubble-out: oklch(0.88 0.08 60);
+  --bubble-in-foreground: oklch(0.2 0.03 70);
+  --bubble-out-foreground: oklch(0.2 0.04 60);
+}
+
+[data-chat-theme="midnight"] {
+  --chat: oklch(0.16 0.02 245);
+  --bubble-in: oklch(0.24 0.025 245);
+  --bubble-out: oklch(0.36 0.08 255);
+  --bubble-in-foreground: oklch(0.95 0.01 245);
+  --bubble-out-foreground: oklch(0.97 0.01 255);
+}
