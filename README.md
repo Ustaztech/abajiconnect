@@ -6,7 +6,7 @@ Abaji Connect is a mobile-first community app for residents, local businesses, a
 
 Supabase provides email/password authentication and shared profiles. Shared chats, messages, businesses, catalogs, directory listings, 24-hour updates, emergency contacts and moderation are backed by Supabase after applying the shared-community migration below. Messages are cached per account in localStorage and queued there while offline; Realtime refreshes open conversations and community listings. Legacy local-only chats are imported when opened (a direct chat can be imported only if its email belongs to an existing account); legacy business, directory and update records remain private to their original browser.
 
-Direct chats require the recipient to have an Abaji Connect account; groups and channels can invite existing members by email. Business and artisan listings remain private until approved by an administrator. Message photo and voice payloads are currently stored in the RLS-protected message body, with a 6 MB row limit; profile photos use Cloudflare R2. Email notifications are not implemented. Empty states replace sample content; no demo conversations or directory listings are seeded. Emergency contact 112 is shown as a general Nigeria emergency number.
+Direct chats require the recipient to have an Abaji Connect account; groups and channels can invite existing members by email. Business and artisan listings remain private until approved by an administrator. Message photo and voice payloads are currently stored in the RLS-protected message body, with a 6 MB row limit; profile photos use Supabase Storage. Email notifications are not implemented. Empty states replace sample content; no demo conversations or directory listings are seeded. Emergency contact 112 is shown as a general Nigeria emergency number.
 
 ## Development
 
@@ -18,7 +18,7 @@ In the Supabase dashboard, open **Authentication → Providers → Email** and d
 
 ### Shared community database
 
-Apply [`supabase/migrations/20261208120000_shared_community.sql`](./supabase/migrations/20261208120000_shared_community.sql) in **Supabase → SQL Editor → New query**. It creates the shared chat, message, marketplace, directory, update, role and emergency-contact tables; enables row-level security; and adds the Realtime publication entries. Keep the existing profile migration applied first.
+Apply [`supabase/migrations/20261208120000_shared_community.sql`](./supabase/migrations/20261208120000_shared_community.sql) and [`supabase/migrations/20261209220000_supabase_profile_avatars.sql`](./supabase/migrations/20261209220000_supabase_profile_avatars.sql) in **Supabase → SQL Editor → New query**, in that order. The first creates shared community tables and Realtime policies; the second creates the public profile-avatar bucket and restricts uploads to each signed-in user's own avatar path. Keep the existing profile migration applied first.
 
 The admin UUID allowlist grants access to the admin route, while database moderation also requires an `admin` row in `public.user_roles`. After applying the migration, seed the first administrator in the SQL Editor using their Supabase Auth **User UID**:
 
@@ -39,17 +39,9 @@ npm run dev
 
 ### Profile photo storage
 
-Profile photos are compressed in the browser, then uploaded by an authenticated server function to Cloudflare R2. The public image URL is saved in the signed-in Supabase profile. Chat photo and voice attachments are currently stored in RLS-protected Supabase message bodies and queued locally while offline; they are not yet stored in R2.
+Profile photos are compressed in the browser, then uploaded by an authenticated server function to the `profile-avatars` Supabase Storage bucket. The bucket serves public profile images, while row-level storage policies restrict uploads and replacements to the signed-in user's own `<user-id>/avatar.jpg` object. The public image URL is saved in the signed-in Supabase profile. Apply the profile-avatar migration above before using photo uploads. Chat photo and voice attachments are currently stored in RLS-protected Supabase message bodies and queued locally while offline.
 
-Configure these server-side environment variables locally and on your hosting platform. Never use `VITE_` prefixes for R2 credentials:
-
-- `R2_ACCOUNT_ID`
-- `R2_ACCESS_KEY_ID`
-- `R2_SECRET_ACCESS_KEY`
-- `R2_BUCKET_NAME`
-- `R2_PUBLIC_BASE_URL` — the HTTPS public domain serving the avatar bucket
-
-Create a dedicated R2 bucket for profile photos. In Cloudflare, create an R2 API token with **Object Read & Write** scoped only to that bucket, and enable public reads through a custom domain. Set `R2_PUBLIC_BASE_URL` to that domain's HTTPS base URL (without a path). Keep the access key and secret server-only. Uploads are restricted to each authenticated user's own `<user-id>/avatar.jpg` object and compressed JPEGs up to 2 MB.
+No additional storage credentials or environment variables are required; uploads use the signed-in Supabase session and Storage RLS. Profile photos are JPEGs up to 2 MB.
 
 ### Admin panel
 
@@ -59,7 +51,7 @@ The admin panel supports role assignment, business/artisan approval or rejection
 
 ### Deploying on Render
 
-This repository includes [`render.yaml`](./render.yaml) for a Render Blueprint deployment. In Render, choose **New → Blueprint**, connect `Ustaztech/abajiconnect`, select the `master` branch, and apply the Blueprint. When prompted, enter the Supabase project URL and publishable key in both the `VITE_` and server-side variables, the administrator's Supabase Auth UUID for `ADMIN_USER_IDS`, and the five R2 values from the profile photo section. The Blueprint sets the Node runtime, Frankfurt region, build/start commands, `NITRO_PRESET=node-server`, and automatic deploys from `master`.
+This repository includes [`render.yaml`](./render.yaml) for a Render Blueprint deployment. In Render, choose **New → Blueprint**, connect `Ustaztech/abajiconnect`, select the `master` branch, and apply the Blueprint. When prompted, enter the Supabase project URL and publishable key in both the `VITE_` and server-side variables, plus the administrator's Supabase Auth UUID for `ADMIN_USER_IDS`. The Blueprint sets the Node runtime, Frankfurt region, build/start commands, `NITRO_PRESET=node-server`, and automatic deploys from `master`.
 
 If configuring a Web Service manually, use the **Node** runtime and set:
 
@@ -78,7 +70,7 @@ In the Render service's **Environment** settings, add `NITRO_PRESET` with value 
 
 `DATABASE_URL` is only needed when running Drizzle migration tooling; it is not required by the app at runtime.
 
-Add the `R2_*` variables from the photo-storage section in Render's Environment settings if profile uploads should work. Do not add a Supabase service-role key for the admin allowlist, and never prefix `ADMIN_USER_IDS` or R2 credentials with `VITE_`.
+No extra Render storage variables are needed. Do not add a Supabase service-role key to the app or expose it in the browser.
 
 To grant admin access:
 

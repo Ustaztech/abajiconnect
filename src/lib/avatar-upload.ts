@@ -47,62 +47,16 @@ export const uploadAvatar = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const bytes = decodeJpeg(data.dataUrl);
-    const {
-      R2_ACCOUNT_ID,
-      R2_ACCESS_KEY_ID,
-      R2_SECRET_ACCESS_KEY,
-      R2_BUCKET_NAME,
-      R2_PUBLIC_BASE_URL,
-    } = process.env;
-    if (
-      !R2_ACCOUNT_ID ||
-      !R2_ACCESS_KEY_ID ||
-      !R2_SECRET_ACCESS_KEY ||
-      !R2_BUCKET_NAME ||
-      !R2_PUBLIC_BASE_URL
-    ) {
-      const missing = [
-        ...(!R2_ACCOUNT_ID ? ["R2_ACCOUNT_ID"] : []),
-        ...(!R2_ACCESS_KEY_ID ? ["R2_ACCESS_KEY_ID"] : []),
-        ...(!R2_SECRET_ACCESS_KEY ? ["R2_SECRET_ACCESS_KEY"] : []),
-        ...(!R2_BUCKET_NAME ? ["R2_BUCKET_NAME"] : []),
-        ...(!R2_PUBLIC_BASE_URL ? ["R2_PUBLIC_BASE_URL"] : []),
-      ];
-      throw new Error(`Profile photo storage is not configured. Missing: ${missing.join(", ")}.`);
-    }
-
-    const publicBase = new URL(R2_PUBLIC_BASE_URL);
-    if (publicBase.protocol !== "https:" || publicBase.username || publicBase.password) {
-      throw new Error("R2_PUBLIC_BASE_URL must be a public HTTPS URL.");
-    }
-
-    const [{ PutObjectCommand, S3Client }, { FetchHttpHandler }] = await Promise.all([
-      import("@aws-sdk/client-s3"),
-      import("@smithy/fetch-http-handler"),
-    ]);
-    const client = new S3Client({
-      region: "auto",
-      endpoint: `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-      forcePathStyle: true,
-      credentials: {
-        accessKeyId: R2_ACCESS_KEY_ID,
-        secretAccessKey: R2_SECRET_ACCESS_KEY,
-      },
-      requestHandler: new FetchHttpHandler(),
-    });
-
+    const bucket = context.supabase.storage.from("profile-avatars");
     const key = `${context.userId}/avatar.jpg`;
-    await client.send(
-      new PutObjectCommand({
-        Bucket: R2_BUCKET_NAME,
-        Key: key,
-        Body: bytes,
-        ContentType: "image/jpeg",
-        CacheControl: "public, max-age=3600",
-      }),
-    );
+    const { error } = await bucket.upload(key, bytes, {
+      contentType: "image/jpeg",
+      cacheControl: "3600",
+      upsert: true,
+    });
+    if (error) throw error;
 
-    const imagePath = key.split("/").map(encodeURIComponent).join("/");
-    const base = R2_PUBLIC_BASE_URL.replace(/\/+$/, "");
-    return { url: `${base}/${imagePath}?v=${Date.now()}` };
+    const publicUrl = new URL(bucket.getPublicUrl(key).data.publicUrl);
+    publicUrl.searchParams.set("v", Date.now().toString());
+    return { url: publicUrl.toString() };
   });
