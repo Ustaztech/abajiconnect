@@ -49,7 +49,7 @@ Configure these server-side environment variables locally and on your hosting pl
 - `R2_BUCKET_NAME`
 - `R2_PUBLIC_BASE_URL` — the HTTPS public domain serving the avatar bucket
 
-Use an R2 bucket dedicated to profile photos, enable public reads through a custom domain, and keep R2 credentials server-only. Uploads are restricted to each authenticated user's own `<user-id>/avatar.jpg` object and compressed JPEGs up to 2 MB.
+Create a dedicated R2 bucket for profile photos. In Cloudflare, create an R2 API token with **Object Read & Write** scoped only to that bucket, and enable public reads through a custom domain. Set `R2_PUBLIC_BASE_URL` to that domain's HTTPS base URL (without a path). Keep the access key and secret server-only. Uploads are restricted to each authenticated user's own `<user-id>/avatar.jpg` object and compressed JPEGs up to 2 MB.
 
 ### Admin panel
 
@@ -59,7 +59,7 @@ The admin panel supports role assignment, business/artisan approval or rejection
 
 ### Deploying on Render
 
-This repository includes [`render.yaml`](./render.yaml) for a Render Blueprint deployment. In Render, choose **New → Blueprint**, connect `Ustaztech/abajiconnect`, select the `master` branch, and apply the Blueprint. When prompted, enter the Supabase project URL and publishable key in both the `VITE_` and server-side variables, plus the administrator's Supabase Auth UUID for `ADMIN_USER_IDS`. The Blueprint sets the Node runtime, Frankfurt region, build/start commands, `NITRO_PRESET=node-server`, and automatic deploys from `master`.
+This repository includes [`render.yaml`](./render.yaml) for a Render Blueprint deployment. In Render, choose **New → Blueprint**, connect `Ustaztech/abajiconnect`, select the `master` branch, and apply the Blueprint. When prompted, enter the Supabase project URL and publishable key in both the `VITE_` and server-side variables, the administrator's Supabase Auth UUID for `ADMIN_USER_IDS`, and the five R2 values from the profile photo section. The Blueprint sets the Node runtime, Frankfurt region, build/start commands, `NITRO_PRESET=node-server`, and automatic deploys from `master`.
 
 If configuring a Web Service manually, use the **Node** runtime and set:
 
@@ -78,7 +78,7 @@ In the Render service's **Environment** settings, add `NITRO_PRESET` with value 
 
 `DATABASE_URL` is only needed when running Drizzle migration tooling; it is not required by the app at runtime.
 
-Add the existing `R2_*` variables from the photo-storage section if profile uploads should work. The Blueprint does not ask for R2 credentials; add them later in Render's Environment settings if enabling profile photo uploads. Do not add a Supabase service-role key for the admin allowlist, and never prefix `ADMIN_USER_IDS` or R2 credentials with `VITE_`.
+Add the `R2_*` variables from the photo-storage section in Render's Environment settings if profile uploads should work. Do not add a Supabase service-role key for the admin allowlist, and never prefix `ADMIN_USER_IDS` or R2 credentials with `VITE_`.
 
 To grant admin access:
 
