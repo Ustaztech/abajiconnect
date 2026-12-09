@@ -1,12 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WARDS } from "@/lib/abaji-data";
-const { upsertMessage, uploadMedia } = vi.hoisted(() => ({
-  upsertMessage: vi.fn(),
-  uploadMedia: vi.fn(),
-}));
+const { insertStatus, selectStatus, singleStatus, upsertMessage, uploadMedia } = vi.hoisted(() => {
+  const singleStatus = vi.fn();
+  const selectStatus = vi.fn(() => ({ single: singleStatus }));
+  return {
+    insertStatus: vi.fn((_row: Record<string, unknown>) => ({ select: selectStatus })),
+    selectStatus,
+    singleStatus,
+    upsertMessage: vi.fn(),
+    uploadMedia: vi.fn(),
+  };
+});
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
-    from: vi.fn(() => ({ upsert: upsertMessage })),
+    from: vi.fn((table: string) =>
+      table === "status_updates" ? { insert: insertStatus } : { upsert: upsertMessage },
+    ),
     storage: {
       from: vi.fn(() => ({ upload: uploadMedia })),
     },
@@ -99,6 +108,47 @@ describe("local workspace", () => {
         mediaType: "video/mp4",
       }),
     ).rejects.toThrow("Choose a status video smaller than 10 MB.");
+    expect(uploadMedia).not.toHaveBeenCalled();
+  });
+
+  it("uploads a voice status without requiring a text caption", async () => {
+    const ownerId = crypto.randomUUID();
+    uploadMedia.mockResolvedValue({ error: null });
+    singleStatus.mockImplementation(async () => ({
+      data: {
+        ...insertStatus.mock.calls[0]?.[0],
+        created_at: "2026-12-10T00:00:00.000Z",
+        expires_at: "2026-12-11T00:00:00.000Z",
+      },
+      error: null,
+    }));
+
+    const update = await createSharedUpdate(ownerId, {
+      author: "Owner",
+      text: "",
+      mediaBlob: new Blob(["voice recording"], { type: "audio/webm" }),
+      mediaType: "audio/webm",
+    });
+
+    const mediaPath = String(update.mediaPath);
+    expect(uploadMedia).toHaveBeenCalledWith(mediaPath, expect.any(Blob), {
+      contentType: "audio/webm",
+    });
+    expect(insertStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "", media_path: mediaPath }),
+    );
+    expect(update).toMatchObject({
+      text: "",
+      mediaPath,
+      mediaType: "audio/webm",
+    });
+    expect(mediaPath).toMatch(new RegExp(`^status/${ownerId}/[0-9a-f-]+\\.webm$`));
+  });
+
+  it("requires either text or media for a status", async () => {
+    await expect(
+      createSharedUpdate(crypto.randomUUID(), { author: "Owner", text: " " }),
+    ).rejects.toThrow("Write an update or add media before posting.");
     expect(uploadMedia).not.toHaveBeenCalled();
   });
 });

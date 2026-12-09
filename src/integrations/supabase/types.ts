@@ -226,6 +226,10 @@ export type Database = {
         Args: { _user_id: string; _role: string };
         Returns: boolean;
       };
+      admin_get_user_email: {
+        Args: { _user_id: string };
+        Returns: string;
+      };
       lookup_user_by_email: {
         Args: { _email: string };
         Returns: { id: string; name: string; ward: string }[];

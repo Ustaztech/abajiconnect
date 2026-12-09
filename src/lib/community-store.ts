@@ -78,8 +78,31 @@ const StatusUpdateSchema = z.object({
   postedAt: z.number(),
   expiresAt: z.number().optional(),
   mediaPath: z.string().optional(),
-  mediaType: z.enum(["image/jpeg", "video/mp4"]).optional(),
+  mediaType: z.enum(["image/jpeg", "video/mp4", "audio/webm", "audio/ogg", "audio/mp4"]).optional(),
 });
+function statusMediaExtension(mediaType: NonNullable<StatusUpdate["mediaType"]>) {
+  switch (mediaType) {
+    case "video/mp4":
+      return "mp4";
+    case "audio/webm":
+      return "webm";
+    case "audio/ogg":
+      return "ogg";
+    case "audio/mp4":
+      return "m4a";
+    case "image/jpeg":
+      return "jpg";
+  }
+}
+
+function statusMediaType(mediaPath: string): NonNullable<StatusUpdate["mediaType"]> {
+  if (mediaPath.endsWith(".mp4")) return "video/mp4";
+  if (mediaPath.endsWith(".webm")) return "audio/webm";
+  if (mediaPath.endsWith(".ogg")) return "audio/ogg";
+  if (mediaPath.endsWith(".m4a")) return "audio/mp4";
+  return "image/jpeg";
+}
+
 const EmergencyContactSchema = z
   .object({
     id: z.string().optional(),
@@ -339,12 +362,7 @@ async function refreshSharedWorkspace(ownerId: string | null) {
     postedAt: new Date(update.created_at).getTime(),
     expiresAt: new Date(update.expires_at).getTime(),
     ...(update.media_path
-      ? {
-          mediaPath: update.media_path,
-          mediaType: update.media_path.endsWith(".mp4")
-            ? ("video/mp4" as const)
-            : ("image/jpeg" as const),
-        }
+      ? { mediaPath: update.media_path, mediaType: statusMediaType(update.media_path) }
       : {}),
   }));
 
@@ -965,21 +983,33 @@ export function createUpdate(ownerId: string, input: { author: string; text: str
 
 export async function createSharedUpdate(
   ownerId: string,
-  input: { author: string; text: string; mediaBlob?: Blob; mediaType?: "image/jpeg" | "video/mp4" },
+  input: {
+    author: string;
+    text: string;
+    mediaBlob?: Blob;
+    mediaType?: "image/jpeg" | "video/mp4" | "audio/webm" | "audio/ogg" | "audio/mp4";
+  },
 ) {
   const author = input.author.trim();
   const text = input.text.trim().slice(0, 700);
-  if (!author || !text) throw new Error("Write an update before posting.");
+  if (!author || (!text && !input.mediaBlob))
+    throw new Error("Write an update or add media before posting.");
   if (input.mediaBlob && !input.mediaType) {
-    throw new Error("Choose a supported photo or MP4 video.");
+    throw new Error("Choose a supported photo, audio recording, or MP4 video.");
   }
   if (input.mediaBlob && input.mediaBlob.size > 10 * 1024 * 1024) {
-    throw new Error("Choose a status video smaller than 10 MB.");
+    const mediaName =
+      input.mediaType === "video/mp4"
+        ? "a status video"
+        : input.mediaType?.startsWith("audio/")
+          ? "a voice status"
+          : "a status photo";
+    throw new Error(`Choose ${mediaName} smaller than 10 MB.`);
   }
   const id = crypto.randomUUID();
   let mediaPath: string | null = null;
   if (input.mediaBlob && input.mediaType) {
-    const extension = input.mediaType === "video/mp4" ? "mp4" : "jpg";
+    const extension = statusMediaExtension(input.mediaType);
     mediaPath = `status/${ownerId}/${id}.${extension}`;
     const { error: uploadError } = await supabase.storage
       .from("community-media")
@@ -998,7 +1028,7 @@ export async function createSharedUpdate(
         .remove([mediaPath]);
       if (cleanupError) {
         throw new Error(
-          `Could not post this update (${error.message}); its uploaded photo could not be removed (${cleanupError.message}).`,
+          `Could not post this update (${error.message}); its uploaded media could not be removed (${cleanupError.message}).`,
           { cause: error },
         );
       }

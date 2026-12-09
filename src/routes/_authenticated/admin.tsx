@@ -22,6 +22,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { checkAdminAccess } from "@/lib/admin-access";
+import { sendModerationNotification } from "@/lib/moderation-notifications";
 
 export const Route = createFileRoute("/_authenticated/admin")({
   loader: () => checkAdminAccess(),
@@ -108,6 +109,7 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [userId, setUserId] = useState("");
   const [newRole, setNewRole] = useState<"admin" | "moderator" | "user">("moderator");
   const [contactName, setContactName] = useState("");
@@ -172,6 +174,7 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
   const perform = async (key: string, action: () => Promise<unknown>) => {
     setBusy(key);
     setError("");
+    setNotice("");
     try {
       await action();
       await load();
@@ -184,24 +187,48 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
 
   const moderateBusiness = (id: string, verified: boolean) =>
     perform(`business:${id}`, async () => {
+      const decision = verified ? "approved" : "rejected";
       const { error: actionError } = await supabase
         .from("businesses")
-        .update({ review_status: verified ? "approved" : "rejected" })
+        .update({ review_status: decision })
         .eq("id", id)
         .select("id")
         .single();
       if (actionError) throw actionError;
+      try {
+        await sendModerationNotification({
+          data: { decision, listingId: id, listingType: "business" },
+        });
+      } catch (reason) {
+        setNotice(
+          `Business decision saved, but email delivery could not be confirmed: ${
+            reason instanceof Error ? reason.message : "Unknown email delivery error."
+          }`,
+        );
+      }
     });
 
   const moderateArtisan = (id: string, verified: boolean) =>
     perform(`artisan:${id}`, async () => {
+      const decision = verified ? "approved" : "rejected";
       const { error: actionError } = await supabase
         .from("artisans")
-        .update({ review_status: verified ? "approved" : "rejected" })
+        .update({ review_status: decision })
         .eq("id", id)
         .select("id")
         .single();
       if (actionError) throw actionError;
+      try {
+        await sendModerationNotification({
+          data: { decision, listingId: id, listingType: "artisan" },
+        });
+      } catch (reason) {
+        setNotice(
+          `Artisan decision saved, but email delivery could not be confirmed: ${
+            reason instanceof Error ? reason.message : "Unknown email delivery error."
+          }`,
+        );
+      }
     });
 
   const deleteUpdate = (id: string) =>
@@ -308,6 +335,14 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
           >
             <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />
             {error}
+          </p>
+        )}
+        {notice && (
+          <p
+            role="status"
+            className="rounded-lg bg-amber-500/10 p-3 text-sm text-amber-900 dark:text-amber-200"
+          >
+            {notice}
           </p>
         )}
 
@@ -568,13 +603,13 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
             >
               <ConfigurationNotice
                 title="Moderation email notifications"
-                description="Moderation is connected, but outbound email delivery is not configured."
-                requirement="Required: a verified sender and server-side RESEND_API_KEY"
+                description="Business and artisan owners are emailed after an administrator approves or rejects a listing. Email failure does not undo the saved decision."
+                requirement="Set server-side RESEND_API_KEY and RESEND_FROM_EMAIL to an address verified in Resend."
               />
               <ConfigurationNotice
                 title="Admin announcements"
-                description="Bulk email is disabled until Resend is configured server-side and eligible recipients can be selected using an explicit preference."
-                requirement="Required: RESEND_API_KEY, a verified sender, and recipient preferences"
+                description="Bulk announcements remain disabled. Recipient opt-in and unsubscribe preferences are not implemented."
+                requirement="Do not send bulk announcements until consent and unsubscribe handling are available."
               />
             </section>
           </div>

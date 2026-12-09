@@ -6,7 +6,7 @@ Abaji Connect is a mobile-first community app for residents, local businesses, a
 
 Supabase provides email/password authentication and shared profiles. Shared chats, messages, businesses, catalogs, directory listings, 24-hour updates, emergency contacts and moderation are backed by Supabase after applying the migrations below. Messages are cached per account in localStorage and queued there while offline; Realtime refreshes open conversations and community listings. Legacy local-only chats are imported when opened (a direct chat can be imported only if its email belongs to an existing account); legacy business, directory and update records remain private to their original browser.
 
-Direct chats require the recipient to have an Abaji Connect account; groups and channels can invite existing members by email. Business and artisan listings remain private until approved by an administrator. Chat photos and voice notes, plus optional photo or MP4 video statuses (up to 10 MB), use the private Supabase `community-media` bucket with membership/expiry checks and short-lived signed URLs. Message metadata remains in the RLS-protected database. Expired status media becomes inaccessible but is not yet automatically purged from storage. Profile photos use a separate Supabase bucket. Voice/video calls are not connected to a calling provider yet. Email notifications are not implemented. Empty states replace sample content; no demo conversations or directory listings are seeded. Emergency contact 112 is shown as a general Nigeria emergency number.
+Direct chats require the recipient to have an Abaji Connect account; groups and channels can invite existing members by email. Business and artisan listings remain private until approved by an administrator. Chat photos and voice notes, plus 24-hour text, photo, voice, or MP4 video statuses (media up to 10 MB), use the private Supabase `community-media` bucket with membership/expiry checks and short-lived signed URLs. Message metadata remains in the RLS-protected database. Expired status media becomes inaccessible but is not yet automatically purged from storage. Profile photos use a separate Supabase bucket. Voice/video calls are not connected to a calling provider yet. Resend sends business/artisan moderation decisions; bulk announcements are disabled until recipient consent and unsubscribe controls are implemented. Empty states replace sample content; no demo conversations or directory listings are seeded. Emergency contact 112 is shown as a general Nigeria emergency number.
 
 ## Development
 
@@ -18,7 +18,7 @@ In the Supabase dashboard, open **Authentication → Providers → Email** and d
 
 ### Shared community database
 
-Apply [`supabase/migrations/20261208120000_shared_community.sql`](./supabase/migrations/20261208120000_shared_community.sql), [`supabase/migrations/20261209220000_supabase_profile_avatars.sql`](./supabase/migrations/20261209220000_supabase_profile_avatars.sql), and [`supabase/migrations/20261209230000_conversation_and_status_media.sql`](./supabase/migrations/20261209230000_conversation_and_status_media.sql) in **Supabase → SQL Editor → New query**, in that order. The first creates shared community tables and Realtime policies; the second creates the public profile-avatar bucket; the third creates a private bucket for member-only chat media and unexpired status photos. Keep the existing profile migration applied first.
+Apply [`supabase/migrations/20261208120000_shared_community.sql`](./supabase/migrations/20261208120000_shared_community.sql), [`supabase/migrations/20261209220000_supabase_profile_avatars.sql`](./supabase/migrations/20261209220000_supabase_profile_avatars.sql), [`supabase/migrations/20261209230000_conversation_and_status_media.sql`](./supabase/migrations/20261209230000_conversation_and_status_media.sql), [`supabase/migrations/20261209233100_admin_moderation_email.sql`](./supabase/migrations/20261209233100_admin_moderation_email.sql), and [`supabase/migrations/20261210000100_audio_status_updates.sql`](./supabase/migrations/20261210000100_audio_status_updates.sql) in **Supabase → SQL Editor → New query**, in that order. The first creates shared community tables and Realtime policies; the second creates the public profile-avatar bucket; the third creates a private bucket for member-only chat media and unexpired status media; the fourth adds an admin-only function for resolving listing owners' email addresses; the fifth permits media-only updates such as voice status without a text caption. Keep the existing profile migration applied first.
 
 The admin UUID allowlist grants access to the admin route, while database moderation also requires an `admin` row in `public.user_roles`. After applying the migration, seed the first administrator in the SQL Editor using their Supabase Auth **User UID**:
 
@@ -39,7 +39,7 @@ npm run dev
 
 ### Profile photo storage
 
-Profile photos are compressed in the browser, then uploaded by an authenticated server function to the `profile-avatars` Supabase Storage bucket. The bucket serves public profile images, while row-level storage policies restrict uploads and replacements to the signed-in user's own `<user-id>/avatar.jpg` object. The public image URL is saved in the signed-in Supabase profile. Apply the profile-avatar migration above before using profile uploads. Chat photos and voice notes are queued locally while offline, uploaded to the private `community-media` bucket when online, and shared through expiring signed URLs. Status photos and MP4 videos use the same private bucket and are signed only until their update expires. Apply the community-media migration before using chat or status attachments.
+Profile photos are compressed in the browser, then uploaded by an authenticated server function to the `profile-avatars` Supabase Storage bucket. The bucket serves public profile images, while row-level storage policies restrict uploads and replacements to the signed-in user's own `<user-id>/avatar.jpg` object. The public image URL is saved in the signed-in Supabase profile. Apply the profile-avatar migration above before using profile uploads. Chat photos and voice notes are queued locally while offline, uploaded to the private `community-media` bucket when online, and shared through expiring signed URLs. Text, photo, voice, and MP4 video statuses use the same private bucket where applicable and are signed only until their update expires. Apply the community-media and audio-status migrations before using chat or status media.
 
 No additional storage credentials or environment variables are required; uploads use the signed-in Supabase session and Storage RLS. Profile photos are JPEGs up to 2 MB.
 
@@ -47,7 +47,7 @@ No additional storage credentials or environment variables are required; uploads
 
 The authenticated `/admin` route checks access on the server. Admins can be configured with the server-only `ADMIN_USER_IDS` environment variable, a comma-separated list of Supabase Auth user UUIDs. To enable database moderation, also seed an admin role as described above. Moderators can be granted through the protected `user_roles` table. Email addresses and passwords are not accepted as admin credentials; localStorage and client-side role flags are never authorization.
 
-The admin panel supports role assignment, business/artisan approval or rejection, update removal and emergency-contact management when the shared migration and admin role are in place. Resend notifications are not implemented; they will require a verified sender, `RESEND_API_KEY`, recipient preferences and moderation event handlers. Do not expose service-role credentials to the browser.
+The admin panel supports role assignment, business/artisan approval or rejection, update removal and emergency-contact management when the shared migration and admin role are in place. Business and artisan owners are emailed after a moderation decision. Configure the server-only `RESEND_API_KEY` and `RESEND_FROM_EMAIL` (an address verified by Resend); email delivery failure is reported without reverting the moderation decision. Admin announcements remain disabled until recipient opt-in and unsubscribe handling are implemented. Do not expose service-role credentials to the browser.
 
 ### Deploying on Render
 
@@ -67,6 +67,8 @@ In the Render service's **Environment** settings, add `NITRO_PRESET` with value 
 | `SUPABASE_URL`                  | The same Supabase project URL, for server functions |
 | `SUPABASE_PUBLISHABLE_KEY`      | The same publishable key, for server functions      |
 | `ADMIN_USER_IDS`                | Comma-separated Supabase Auth user UUIDs for admins |
+| `RESEND_API_KEY`                | Resend API key; server-only secret                  |
+| `RESEND_FROM_EMAIL`             | Sender address verified in Resend                   |
 
 `DATABASE_URL` is only needed when running Drizzle migration tooling; it is not required by the app at runtime.
 

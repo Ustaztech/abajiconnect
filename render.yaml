@@ -21,3 +21,7 @@ services:
         sync: false
       - key: ADMIN_USER_IDS
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false

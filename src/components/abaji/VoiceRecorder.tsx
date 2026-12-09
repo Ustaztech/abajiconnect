@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Mic, Square, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 /** Records a voice note with MediaRecorder and samples mic levels for a waveform. */
 export function VoiceRecorder({
@@ -136,6 +137,162 @@ export function VoiceRecorder({
       >
         <Square className="size-4" />
       </button>
+    </div>
+  );
+}
+
+export type StatusAudioType = "audio/webm" | "audio/ogg" | "audio/mp4";
+
+export function StatusVoiceRecorder({
+  disabled,
+  onRecorded,
+  onRecordingChange,
+}: {
+  disabled: boolean;
+  onRecorded: (recording: { blob: Blob; mimeType: StatusAudioType; previewUrl: string }) => void;
+  onRecordingChange: (recording: boolean) => void;
+}) {
+  const [recording, setRecording] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [error, setError] = useState("");
+  const context = useRef<{
+    recorder: MediaRecorder;
+    stream: MediaStream;
+    chunks: Blob[];
+    timer: number;
+    bytes: number;
+    cancelled: boolean;
+    tooLarge: boolean;
+  } | null>(null);
+  const onRecordedRef = useRef(onRecorded);
+  onRecordedRef.current = onRecorded;
+
+  useEffect(
+    () => () => {
+      const current = context.current;
+      if (!current) return;
+      current.cancelled = true;
+      window.clearInterval(current.timer);
+      if (current.recorder.state !== "inactive") current.recorder.stop();
+      current.stream.getTracks().forEach((track) => track.stop());
+    },
+    [],
+  );
+
+  const start = async () => {
+    setError("");
+    let stream: MediaStream | undefined;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredTypes = [
+        "audio/webm;codecs=opus",
+        "audio/mp4",
+        "audio/ogg;codecs=opus",
+        "audio/webm",
+      ];
+      const mimeType = preferredTypes.find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const chunks: Blob[] = [];
+      const current = {
+        recorder,
+        stream,
+        chunks,
+        timer: window.setInterval(() => setSeconds((value) => value + 1), 1000),
+        bytes: 0,
+        cancelled: false,
+        tooLarge: false,
+      };
+      context.current = current;
+      recorder.ondataavailable = (event) => {
+        if (!event.data.size) return;
+        chunks.push(event.data);
+        current.bytes += event.data.size;
+        if (current.bytes > 10 * 1024 * 1024 && recorder.state === "recording") {
+          current.tooLarge = true;
+          recorder.stop();
+        }
+      };
+      recorder.onstop = () => {
+        window.clearInterval(current.timer);
+        current.stream.getTracks().forEach((track) => track.stop());
+        if (context.current === current) context.current = null;
+        if (current.cancelled) return;
+        setRecording(false);
+        onRecordingChange(false);
+        if (current.tooLarge) {
+          setError("Voice status must be smaller than 10 MB.");
+          return;
+        }
+        const type = recorder.mimeType.split(";")[0]?.toLowerCase();
+        if (type !== "audio/webm" && type !== "audio/ogg" && type !== "audio/mp4") {
+          setError("This browser's recording format is not supported. Try another browser.");
+          return;
+        }
+        const blob = new Blob(chunks, { type });
+        if (!blob.size) {
+          setError("The voice recording is empty. Please record it again.");
+          return;
+        }
+        onRecordedRef.current({
+          blob,
+          mimeType: type,
+          previewUrl: URL.createObjectURL(blob),
+        });
+      };
+      recorder.start(1000);
+      setSeconds(0);
+      setRecording(true);
+      onRecordingChange(true);
+    } catch (reason) {
+      stream?.getTracks().forEach((track) => track.stop());
+      setError(reason instanceof Error ? reason.message : "Could not start microphone recording.");
+    }
+  };
+
+  const stop = (cancelled = false) => {
+    const current = context.current;
+    if (!current) return;
+    current.cancelled = cancelled;
+    window.clearInterval(current.timer);
+    if (cancelled) {
+      setRecording(false);
+      onRecordingChange(false);
+    }
+    if (current.recorder.state !== "inactive") current.recorder.stop();
+  };
+
+  return (
+    <div className="flex items-center gap-2">
+      {recording ? (
+        <>
+          <span className="text-sm tabular-nums" aria-label="Recording duration">
+            {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => stop(true)}
+            aria-label="Cancel voice status recording"
+          >
+            <X className="size-4" />
+            Cancel
+          </Button>
+          <Button type="button" onClick={() => stop()} aria-label="Finish voice status recording">
+            <Square className="size-4" />
+            Finish
+          </Button>
+        </>
+      ) : (
+        <Button type="button" variant="outline" disabled={disabled} onClick={() => void start()}>
+          <Mic className="size-4" />
+          Record voice
+        </Button>
+      )}
+      {error && (
+        <span role="alert" className="text-sm text-destructive">
+          {error}
+        </span>
+      )}
     </div>
   );
 }

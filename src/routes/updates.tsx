@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
 import { AppShell, Avatar } from "@/components/abaji/AppShell";
+import { StatusVoiceRecorder, type StatusAudioType } from "@/components/abaji/VoiceRecorder";
 import { Button } from "@/components/ui/button";
 import { useAccount } from "@/lib/account";
 import {
@@ -15,7 +16,7 @@ import { compressImage } from "@/lib/chat-store";
 
 type StatusMedia = {
   blob: Blob;
-  mimeType: "image/jpeg" | "video/mp4";
+  mimeType: "image/jpeg" | "video/mp4" | StatusAudioType;
   previewUrl: string;
 };
 
@@ -44,9 +45,10 @@ function Updates() {
   const [open, setOpen] = useState<StatusUpdate | null>(null);
   const [text, setText] = useState("");
   const [media, setMedia] = useState<StatusMedia | null>(null);
-  const [openPhoto, setOpenPhoto] = useState("");
+  const [openMediaUrl, setOpenMediaUrl] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [recordingVoice, setRecordingVoice] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [now, setNow] = useState(Date.now());
   const mediaInput = useRef<HTMLInputElement>(null);
@@ -55,7 +57,7 @@ function Updates() {
     return () => window.clearInterval(timer);
   }, []);
   useEffect(() => {
-    if (media?.mimeType !== "video/mp4") return;
+    if (!media?.previewUrl.startsWith("blob:")) return;
     return () => URL.revokeObjectURL(media.previewUrl);
   }, [media]);
   const live = workspace.updates.filter(
@@ -68,6 +70,7 @@ function Updates() {
     setBusy(true);
     try {
       if (!ownerId) throw new Error("Sign in to post an update.");
+      if (!text.trim() && !media) throw new Error("Write an update or add media before posting.");
       await createSharedUpdate(ownerId, {
         author: signedInAccount?.name ?? "",
         text,
@@ -112,18 +115,18 @@ function Updates() {
 
   const openUpdate = async (update: StatusUpdate) => {
     setOpen(update);
-    setOpenPhoto("");
+    setOpenMediaUrl("");
     setError("");
     if (!update.mediaPath) return;
     try {
-      setOpenPhoto(
+      setOpenMediaUrl(
         await getStatusMediaUrl(
           update.mediaPath,
           update.expiresAt ?? update.postedAt + 24 * 3600e3,
         ),
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not open this update photo.");
+      setError(reason instanceof Error ? reason.message : "Could not open this update media.");
     }
   };
 
@@ -143,12 +146,11 @@ function Updates() {
         </label>
         <textarea
           id="update-text"
-          required
           maxLength={700}
           disabled={!ownerId}
           value={text}
           onChange={(event) => setText(event.target.value)}
-          placeholder={ownerId ? "Write an update for your community…" : "Sign in to post updates"}
+          placeholder={ownerId ? "Write an update or add media…" : "Sign in to post updates"}
           rows={3}
           className="w-full resize-y rounded-xl border bg-card p-3"
         />
@@ -173,6 +175,8 @@ function Updates() {
                 aria-label="Update video preview"
                 className="max-h-40 rounded-xl"
               />
+            ) : media.mimeType.startsWith("audio/") ? (
+              <audio src={media.previewUrl} controls aria-label="Voice status preview" />
             ) : (
               <img
                 src={media.previewUrl}
@@ -190,9 +194,9 @@ function Updates() {
             </button>
           </div>
         )}
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
           <span className="text-xs text-muted-foreground">{text.length}/700</span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               variant="outline"
@@ -201,9 +205,25 @@ function Updates() {
               aria-label="Add photo or video to update"
             >
               <ImagePlus className="size-4" />
-              Media
+              Photo/video
             </Button>
-            <Button type="submit" disabled={!ownerId || busy} className="rounded-full">
+            <StatusVoiceRecorder
+              disabled={!ownerId || busy}
+              onRecordingChange={setRecordingVoice}
+              onRecorded={(recording) => {
+                setError("");
+                setMedia({
+                  blob: recording.blob,
+                  mimeType: recording.mimeType,
+                  previewUrl: recording.previewUrl,
+                });
+              }}
+            />
+            <Button
+              type="submit"
+              disabled={!ownerId || busy || recordingVoice}
+              className="rounded-full"
+            >
               {busy ? "Posting…" : "Post update"}
             </Button>
           </div>
@@ -233,9 +253,7 @@ function Updates() {
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold">{update.author}</span>
                 <span className="block truncate text-sm text-muted-foreground">
-                  {update.mediaPath
-                    ? `${update.mediaType === "video/mp4" ? "Video" : "Photo"} · `
-                    : ""}
+                  {update.mediaPath ? `${statusMediaLabel(update.mediaType)} · ` : ""}
                   {update.text}
                 </span>
                 <span className="text-xs text-muted-foreground">
@@ -247,7 +265,7 @@ function Updates() {
         ))}
         {live.length === 0 && (
           <li className="px-6 py-10 text-center text-sm text-muted-foreground">
-            No updates yet. Write one above to create a local status.
+            No updates yet. Write a text, photo, voice, or video update above.
           </li>
         )}
       </ul>
@@ -293,20 +311,31 @@ function Updates() {
             {open.mediaPath &&
               (open.mediaType === "video/mp4" ? (
                 <video
-                  src={openPhoto}
+                  src={openMediaUrl}
                   controls
                   preload="metadata"
                   aria-label="Video shared in this update"
                   className="max-h-[55dvh] max-w-full rounded-xl"
                 />
+              ) : open.mediaType?.startsWith("audio/") ? (
+                <audio
+                  src={openMediaUrl}
+                  controls
+                  aria-label="Voice recording in this update"
+                  className="w-full"
+                />
               ) : (
                 <img
-                  src={openPhoto}
+                  src={openMediaUrl}
                   alt="Photo shared in this update"
                   className="max-h-[55dvh] max-w-full rounded-xl object-contain"
                 />
               ))}
-            <p className="text-center font-display text-3xl font-bold leading-snug">{open.text}</p>
+            {open.text && (
+              <p className="text-center font-display text-3xl font-bold leading-snug">
+                {open.text}
+              </p>
+            )}
           </div>
           {error && (
             <p role="alert" className="rounded-lg bg-background/15 p-3 text-sm">
@@ -318,4 +347,10 @@ function Updates() {
       )}
     </AppShell>
   );
+}
+
+function statusMediaLabel(mediaType: StatusUpdate["mediaType"]) {
+  if (mediaType === "video/mp4") return "Video";
+  if (mediaType?.startsWith("audio/")) return "Voice";
+  return "Photo";
 }
