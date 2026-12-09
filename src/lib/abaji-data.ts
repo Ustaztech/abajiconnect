@@ -31,6 +31,7 @@ export interface CatalogItem {
 
 export interface Business {
   id: string;
+  ownerId?: string | undefined;
   name: string;
   category: string;
   ward: Ward;
@@ -53,14 +54,27 @@ export interface Artisan {
 
 export interface StatusUpdate {
   id: string;
+  authorId?: string | undefined;
   author: string;
   initials: string;
   text: string;
   postedAt: number;
 }
 
+export interface EmergencyContact {
+  id: string;
+  name: string;
+  phone: string;
+  note: string;
+}
+
 export const EMERGENCY = [
-  { name: "Nigeria Emergency Number", phone: "112", note: "Police, fire and medical emergencies" },
+  {
+    id: "emergency-nigeria-112",
+    name: "Nigeria Emergency Number",
+    phone: "112",
+    note: "Police, fire and medical emergencies",
+  },
 ];
 
 export const naira = (n: number) => `₦${n.toLocaleString("en-NG")}`;

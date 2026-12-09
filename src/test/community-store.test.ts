@@ -1,5 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WARDS } from "@/lib/abaji-data";
+const { upsertMessage } = vi.hoisted(() => ({ upsertMessage: vi.fn() }));
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: {
+    from: vi.fn(() => ({ upsert: upsertMessage })),
+  },
+}));
 import {
   addCatalogItem,
   createBusiness,
@@ -11,6 +17,8 @@ import { getAllMessages, sendMessage } from "@/lib/chat-store";
 
 beforeEach(() => {
   localStorage.clear();
+  vi.clearAllMocks();
+  Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
 });
 
 describe("local workspace", () => {
@@ -23,6 +31,7 @@ describe("local workspace", () => {
       businesses: [],
       artisans: [],
       updates: [],
+      emergencyContacts: [],
     });
 
     createChat(firstAccount, {
@@ -39,6 +48,7 @@ describe("local workspace", () => {
       businesses: [],
       artisans: [],
       updates: [],
+      emergencyContacts: [],
     });
   });
 
@@ -71,16 +81,38 @@ describe("local workspace", () => {
 });
 
 describe("local messages", () => {
-  it("saves messages to the selected account without simulating delivery", () => {
+  it("queues messages locally for the selected account", () => {
     const firstAccount = crypto.randomUUID();
     const secondAccount = crypto.randomUUID();
     const chatId = crypto.randomUUID();
 
     const message = sendMessage(firstAccount, chatId, { type: "text", text: "Saved locally" });
 
-    expect(message.status).toBe("saved");
+    expect(message.status).toBe("pending");
     expect(getAllMessages(firstAccount)[chatId]).toEqual([message]);
     expect(localStorage.getItem(`abaji.messages.v2:${firstAccount}`)).not.toBeNull();
     expect(getAllMessages(secondAccount)).toEqual({});
+  });
+
+  it("flushes queued messages when the browser reconnects", async () => {
+    const ownerId = crypto.randomUUID();
+    const chatId = crypto.randomUUID();
+    upsertMessage.mockResolvedValue({ error: null });
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+
+    const message = sendMessage(ownerId, chatId, { type: "text", text: "Send when online" });
+    expect(getAllMessages(ownerId)[chatId]?.[0]?.status).toBe("pending");
+    expect(upsertMessage).not.toHaveBeenCalled();
+
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
+    window.dispatchEvent(new Event("online"));
+
+    await vi.waitFor(() =>
+      expect(upsertMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ client_id: message.id }),
+        expect.anything(),
+      ),
+    );
+    await vi.waitFor(() => expect(getAllMessages(ownerId)[chatId]?.[0]?.status).toBe("sent"));
   });
 });

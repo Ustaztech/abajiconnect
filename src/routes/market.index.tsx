@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { useAccount } from "@/lib/account";
 import { type Ward, WARDS } from "@/lib/abaji-data";
-import { createBusiness, useWorkspace } from "@/lib/community-store";
+import { createSharedBusiness, useWorkspace } from "@/lib/community-store";
 
 export const Route = createFileRoute("/market/")({
   head: () => ({
@@ -20,7 +20,7 @@ export const Route = createFileRoute("/market/")({
       { title: "Market — Abaji Connect" },
       {
         name: "description",
-        content: "Browse business listings created in your local Abaji Connect workspace.",
+        content: "Browse community businesses and local catalogs in Abaji.",
       },
       { property: "og:title", content: "Abaji Market" },
       { property: "og:description", content: "Browse local businesses in Abaji." },
@@ -43,13 +43,15 @@ function Market() {
   const [hours, setHours] = useState("");
   const [about, setAbout] = useState("");
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
-  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
+    setSubmitting(true);
     try {
       if (!ownerId) throw new Error("Sign in to create a business listing.");
-      createBusiness(ownerId, { name, category, ward, hours, about });
+      await createSharedBusiness(ownerId, { name, category, ward, hours, about });
       setName("");
       setCategory("");
       setHours("");
@@ -57,6 +59,8 @@ function Market() {
       setOpen(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not create this listing.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -77,10 +81,14 @@ function Market() {
         ) : null
       }
     >
-      <p className="px-4 pt-3 text-xs text-muted-foreground">
-        Local listings are visible only in this browser profile; public marketplace sharing is not
-        connected yet.
-      </p>
+      {workspace.error && (
+        <p
+          role="alert"
+          className="mx-4 mt-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
+        >
+          Shared market data could not load: {workspace.error}
+        </p>
+      )}
       <ul className="space-y-3 p-3">
         {workspace.businesses.map((business) => (
           <li key={business.id}>
@@ -137,8 +145,7 @@ function Market() {
           <DialogHeader>
             <DialogTitle>List a business</DialogTitle>
             <DialogDescription>
-              This creates an unverified listing on this device. It will not be public until shared
-              backend services are connected.
+              New listings are private until an administrator verifies them.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={submit} className="max-h-[70dvh] space-y-4 overflow-y-auto">
@@ -202,8 +209,8 @@ function Market() {
                 {error}
               </p>
             )}
-            <Button type="submit" className="w-full rounded-full">
-              Create listing
+            <Button type="submit" disabled={submitting} className="w-full rounded-full">
+              {submitting ? "Creating…" : "Create listing"}
             </Button>
           </form>
         </DialogContent>

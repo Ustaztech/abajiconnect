@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { useAccount } from "@/lib/account";
 import { EMERGENCY, type Ward, WARDS } from "@/lib/abaji-data";
-import { createArtisan, useWorkspace } from "@/lib/community-store";
+import { createSharedArtisan, useWorkspace } from "@/lib/community-store";
 
 export const Route = createFileRoute("/directory")({
   head: () => ({
@@ -20,7 +20,7 @@ export const Route = createFileRoute("/directory")({
       { title: "Directory — Abaji Connect" },
       {
         name: "description",
-        content: "Browse and create local professional directory entries in Abaji.",
+        content: "Browse and create professional directory entries in Abaji.",
       },
       { property: "og:title", content: "Abaji Directory" },
       {
@@ -51,6 +51,7 @@ function Directory() {
   );
   const [about, setAbout] = useState("");
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const query = q.trim().toLocaleLowerCase();
   const list = workspace.artisans
     .filter(
@@ -59,19 +60,23 @@ function Directory() {
         (!ward || artisan.ward === ward),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
+  const emergencyContacts = [...EMERGENCY, ...workspace.emergencyContacts];
 
-  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
+    setSubmitting(true);
     try {
       if (!ownerId) throw new Error("Sign in to add a directory entry.");
-      createArtisan(ownerId, { name, trade, ward: artisanWard, email, phone, about });
+      await createSharedArtisan(ownerId, { name, trade, ward: artisanWard, email, phone, about });
       setOpen(false);
       setTrade("");
       setPhone("");
       setAbout("");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save this directory entry.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -104,8 +109,8 @@ function Directory() {
           Emergency contact
         </h2>
         <ul className="mt-2 space-y-1">
-          {EMERGENCY.map((contact) => (
-            <li key={contact.name}>
+          {emergencyContacts.map((contact) => (
+            <li key={contact.id ?? contact.name}>
               <a
                 href={`tel:${contact.phone}`}
                 className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg py-2"
@@ -120,9 +125,16 @@ function Directory() {
           ))}
         </ul>
       </section>
+      {workspace.error && (
+        <p
+          role="alert"
+          className="mx-4 mb-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
+        >
+          Shared directory data could not load: {workspace.error}
+        </p>
+      )}
       <p className="px-4 pb-3 text-xs text-muted-foreground">
-        Directory entries are local, user-created listings and are not independently verified or
-        publicly shared.
+        New listings stay private until verified by an administrator.
       </p>
       <div className="flex flex-wrap gap-2 px-3">
         <input
@@ -198,7 +210,7 @@ function Directory() {
           <DialogHeader>
             <DialogTitle>Add a directory listing</DialogTitle>
             <DialogDescription>
-              Listings are stored on this device and aren’t verified or visible to other accounts.
+              New listings stay private until verified by an administrator.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={submit} className="max-h-[70dvh] space-y-4 overflow-y-auto">
@@ -272,8 +284,8 @@ function Directory() {
                 {error}
               </p>
             )}
-            <Button type="submit" className="w-full rounded-full">
-              Save listing
+            <Button type="submit" disabled={submitting} className="w-full rounded-full">
+              {submitting ? "Saving…" : "Save listing"}
             </Button>
           </form>
         </DialogContent>

@@ -6,57 +6,251 @@ export type Json =
   | { [key: string]: Json | undefined }
   | Json[]
 
+type DatabaseTable<Row, Insert, Update = Partial<Row>> = {
+  Row: Row;
+  Insert: Insert;
+  Update: Update;
+  Relationships: [];
+};
+
 export type Database = {
-  // Allows to automatically instantiate createClient with right options
-  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "17.1"
-  }
+    PostgrestVersion: "17.1";
+  };
   public: {
     Tables: {
-      profiles: {
-        Row: {
-          about: string
-          business: string
-          created_at: string
-          id: string
-          name: string
-          ward: string
+      profiles: DatabaseTable<
+        {
+          about: string;
+          business: string;
+          created_at: string;
+          id: string;
+          name: string;
+          ward: string;
+        },
+        {
+          about?: string;
+          business?: string;
+          created_at?: string;
+          id: string;
+          name?: string;
+          ward?: string;
         }
-        ComputedFields: never
-        Insert: {
-          about?: string
-          business?: string
-          created_at?: string
-          id: string
-          name?: string
-          ward?: string
+      >;
+      user_roles: DatabaseTable<
+        { user_id: string; role: "admin" | "moderator" | "user"; created_at: string },
+        { user_id: string; role: "admin" | "moderator" | "user"; created_at?: string }
+      >;
+      chats: DatabaseTable<
+        {
+          id: string;
+          kind: "direct" | "group" | "channel";
+          title: string;
+          ward: string;
+          created_by: string;
+          created_at: string;
+        },
+        {
+          id?: string;
+          kind: "direct" | "group" | "channel";
+          title?: string;
+          ward?: string;
+          created_by: string;
+          created_at?: string;
         }
-        Update: {
-          about?: string
-          business?: string
-          created_at?: string
-          id?: string
-          name?: string
-          ward?: string
+      >;
+      chat_members: DatabaseTable<
+        {
+          chat_id: string;
+          user_id: string;
+          role: "owner" | "admin" | "member";
+          muted: boolean;
+          joined_at: string;
+        },
+        {
+          chat_id: string;
+          user_id: string;
+          role?: "owner" | "admin" | "member";
+          muted?: boolean;
+          joined_at?: string;
         }
-        Relationships: []
-      }
-    }
-    Views: {
-      [_ in never]: never
-    }
+      >;
+      messages: DatabaseTable<
+        {
+          id: string;
+          chat_id: string;
+          sender_id: string;
+          client_id: string;
+          kind: "text" | "voice" | "image" | "document" | "product";
+          body: Json;
+          media_path: string | null;
+          created_at: string;
+        },
+        {
+          id?: string;
+          chat_id: string;
+          sender_id: string;
+          client_id: string;
+          kind: "text" | "voice" | "image" | "document" | "product";
+          body: Json;
+          media_path?: string | null;
+          created_at?: string;
+        }
+      >;
+      message_receipts: DatabaseTable<
+        {
+          message_id: string;
+          user_id: string;
+          delivered_at: string | null;
+          read_at: string | null;
+        },
+        {
+          message_id: string;
+          user_id: string;
+          delivered_at?: string | null;
+          read_at?: string | null;
+        }
+      >;
+      businesses: DatabaseTable<
+        {
+          id: string;
+          owner_id: string;
+          name: string;
+          category: string;
+          ward: string;
+          review_status: "pending" | "approved" | "rejected";
+          hours: string;
+          about: string;
+          created_at: string;
+        },
+        {
+          id?: string;
+          owner_id: string;
+          name: string;
+          category: string;
+          ward: string;
+          review_status?: "pending" | "approved" | "rejected";
+          hours?: string;
+          about?: string;
+          created_at?: string;
+        }
+      >;
+      catalog_items: DatabaseTable<
+        {
+          id: string;
+          business_id: string;
+          name: string;
+          price: number;
+          unit: string;
+          in_stock: boolean;
+          created_at: string;
+        },
+        {
+          id?: string;
+          business_id: string;
+          name: string;
+          price: number;
+          unit: string;
+          in_stock?: boolean;
+          created_at?: string;
+        }
+      >;
+      artisans: DatabaseTable<
+        {
+          id: string;
+          user_id: string;
+          name: string;
+          trade: string;
+          ward: string;
+          email: string;
+          phone: string;
+          about: string;
+          review_status: "pending" | "approved" | "rejected";
+          created_at: string;
+        },
+        {
+          id?: string;
+          user_id: string;
+          name: string;
+          trade: string;
+          ward: string;
+          email: string;
+          phone?: string;
+          about?: string;
+          review_status?: "pending" | "approved" | "rejected";
+          created_at?: string;
+        }
+      >;
+      status_updates: DatabaseTable<
+        {
+          id: string;
+          author_id: string;
+          author_name: string;
+          text: string;
+          media_path: string | null;
+          created_at: string;
+          expires_at: string;
+        },
+        {
+          id?: string;
+          author_id: string;
+          author_name: string;
+          text: string;
+          media_path?: string | null;
+          created_at?: string;
+          expires_at?: string;
+        }
+      >;
+      emergency_contacts: DatabaseTable<
+        {
+          id: string;
+          name: string;
+          phone: string;
+          note: string;
+          created_at: string;
+          updated_at: string;
+        },
+        {
+          id?: string;
+          name: string;
+          phone: string;
+          note?: string;
+          created_at?: string;
+          updated_at?: string;
+        }
+      >;
+    };
+    Views: { [_ in never]: never };
     Functions: {
-      [_ in never]: never
-    }
-    Enums: {
-      [_ in never]: never
-    }
-    CompositeTypes: {
-      [_ in never]: never
-    }
-  }
-}
+      has_role: {
+        Args: { _user_id: string; _role: string };
+        Returns: boolean;
+      };
+      lookup_user_by_email: {
+        Args: { _email: string };
+        Returns: { id: string; name: string; ward: string }[];
+      };
+      open_direct_chat: {
+        Args: { _recipient_id: string };
+        Returns: string;
+      };
+      is_chat_member: {
+        Args: { _chat_id: string };
+        Returns: boolean;
+      };
+      is_chat_admin: {
+        Args: { _chat_id: string };
+        Returns: boolean;
+      };
+      is_chat_creator: {
+        Args: { _chat_id: string };
+        Returns: boolean;
+      };
+    };
+    Enums: { [_ in never]: never };
+    CompositeTypes: { [_ in never]: never };
+  };
+};
 
 type DatabaseWithoutInternals = Omit<Database, "__InternalSupabase">
 

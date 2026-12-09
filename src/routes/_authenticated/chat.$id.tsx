@@ -5,8 +5,14 @@ import { Avatar, OfflineBanner } from "@/components/abaji/AppShell";
 import { MessageBubble } from "@/components/abaji/MessageBubble";
 import { VoiceRecorder } from "@/components/abaji/VoiceRecorder";
 import { supabase } from "@/integrations/supabase/client";
-import { getChat, useWorkspace } from "@/lib/community-store";
-import { compressImage, sendMessage, useMessages } from "@/lib/chat-store";
+import { getSharedChat, useWorkspace } from "@/lib/community-store";
+import {
+  compressImage,
+  retryPendingMessages,
+  sendMessage,
+  useMessageSyncError,
+  useMessages,
+} from "@/lib/chat-store";
 
 export const Route = createFileRoute("/_authenticated/chat/$id")({
   loader: async ({ params }) => {
@@ -16,14 +22,14 @@ export const Route = createFileRoute("/_authenticated/chat/$id")({
     } = await supabase.auth.getUser();
     if (error) throw error;
     if (!user) throw notFound();
-    const contact = getChat(user.id, params.id);
+    const contact = await getSharedChat(user.id, params.id);
     if (!contact) throw notFound();
     return { contact, ownerId: user.id };
   },
   head: ({ loaderData }) => ({
     meta: [
       { title: loaderData ? `${loaderData.contact.name} — Abaji Connect` : "Chat — Abaji Connect" },
-      { name: "description", content: "A conversation saved on this device." },
+      { name: "description", content: "A conversation with your Abaji Connect community." },
       { property: "og:title", content: "Abaji Connect chat" },
       { property: "og:description", content: "A conversation saved on this device." },
       { property: "og:type", content: "website" },
@@ -47,6 +53,7 @@ export const Route = createFileRoute("/_authenticated/chat/$id")({
 function ChatPage() {
   const { contact, ownerId } = Route.useLoaderData();
   const msgs = useMessages(ownerId, contact.id);
+  const syncError = useMessageSyncError(ownerId);
   const workspace = useWorkspace(ownerId);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -116,10 +123,25 @@ function ChatPage() {
           )}
         </div>
         <p className="bg-header/80 px-4 pb-2 text-xs opacity-90">
-          Messages and photos are saved only in this browser profile. They are not delivered to
-          other people.
+          Messages sync through your Abaji Connect account. Unsent messages remain queued on this
+          device.
         </p>
         <OfflineBanner />
+        {syncError && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-3 bg-destructive/10 px-4 py-2 text-xs"
+          >
+            <span>{syncError}</span>
+            <button
+              type="button"
+              className="shrink-0 font-semibold underline"
+              onClick={() => retryPendingMessages(ownerId, contact.id)}
+            >
+              Retry
+            </button>
+          </div>
+        )}
       </header>
       <div
         className="flex-1 space-y-2 overflow-y-auto p-3"
@@ -129,7 +151,7 @@ function ChatPage() {
       >
         {msgs.length === 0 && (
           <p className="mx-auto mt-10 max-w-xs rounded-xl bg-card/80 p-4 text-center text-sm text-muted-foreground">
-            Nothing here yet. Messages you send will be saved on this device.
+            Nothing here yet. Send a message to start the conversation.
           </p>
         )}
         {msgs.map((message) => (

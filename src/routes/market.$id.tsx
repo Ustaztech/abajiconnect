@@ -11,14 +11,14 @@ import {
 } from "@/components/ui/dialog";
 import { useAccount } from "@/lib/account";
 import { naira, type CatalogItem } from "@/lib/abaji-data";
-import { addCatalogItem, useWorkspace } from "@/lib/community-store";
+import { addSharedCatalogItem, openSharedDirectChat, useWorkspace } from "@/lib/community-store";
 import { sendMessage } from "@/lib/chat-store";
 
 export const Route = createFileRoute("/market/$id")({
   head: () => ({
     meta: [
       { title: "Business — Abaji Market" },
-      { name: "description", content: "A locally saved business listing in Abaji." },
+      { name: "description", content: "A community business listing in Abaji." },
       { property: "og:title", content: "Abaji business" },
       { property: "og:description", content: "A locally saved business listing in Abaji." },
       { property: "og:type", content: "website" },
@@ -33,38 +33,48 @@ function BusinessPage() {
   const account = useAccount();
   const signedInAccount = account || null;
   const ownerId = signedInAccount?.id ?? null;
+  const navigate = useNavigate();
   const workspace = useWorkspace(ownerId);
   const business = workspace.businesses.find((entry) => entry.id === id);
+  const businessOwnerId = business?.ownerId;
   const [pick, setPick] = useState<CatalogItem | null>(null);
   const [open, setOpen] = useState(false);
   const [itemName, setItemName] = useState("");
   const [price, setPrice] = useState("");
   const [unit, setUnit] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const isOwner = Boolean(ownerId && business?.ownerId === ownerId);
 
-  const addItem = (event: React.FormEvent<HTMLFormElement>) => {
+  const addItem = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
+    setBusy(true);
     try {
-      if (!ownerId || !business)
-        throw new Error("This business is not available in your local workspace.");
+      if (!ownerId || !business || !isOwner) {
+        throw new Error("Only the business owner can update this catalog.");
+      }
       const amount = Number(price);
       if (!Number.isFinite(amount) || amount < 0) throw new Error("Enter a valid price.");
-      addCatalogItem(ownerId, business.id, { name: itemName, price: amount, unit });
+      await addSharedCatalogItem(ownerId, business.id, { name: itemName, price: amount, unit });
       setItemName("");
       setPrice("");
       setUnit("");
       setOpen(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not add this catalog item.");
+    } finally {
+      setBusy(false);
     }
   };
 
-  if (!business || !ownerId) {
+  if (!business) {
     return (
       <div className="mx-auto min-h-dvh max-w-2xl bg-background p-6 md:border-x">
-        <p className="mb-3 text-muted-foreground">
-          This listing isn’t available in your local workspace.
+        <p role={workspace.error ? "alert" : undefined} className="mb-3 text-muted-foreground">
+          {workspace.error
+            ? `Business data could not load: ${workspace.error}`
+            : "This business isn’t available or hasn’t been approved for public listing."}
         </p>
         <Link to="/market" className="text-primary underline">
           Back to market
@@ -104,9 +114,11 @@ function BusinessPage() {
       </header>
       <div className="flex items-center justify-between px-4 pb-2 pt-5">
         <h2 className="font-semibold">Catalog</h2>
-        <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
-          <Plus className="size-4" /> Add item
-        </Button>
+        {isOwner && (
+          <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+            <Plus className="size-4" /> Add item
+          </Button>
+        )}
       </div>
       <ul className="divide-y">
         {business.items.map((item) => (
@@ -132,26 +144,46 @@ function BusinessPage() {
         ))}
         {business.items.length === 0 && (
           <li className="px-4 py-8 text-center text-sm text-muted-foreground">
-            Your catalog is empty. Add an item to create a local listing.
+            {isOwner ? "Your catalog is empty. Add your first item." : "This catalog is empty."}
           </li>
         )}
       </ul>
-      <div className="fixed inset-x-0 bottom-0 mx-auto max-w-2xl p-3">
-        <Link
-          to="/chat/$id"
-          params={{ id: business.contactId }}
-          className="flex w-full items-center justify-center gap-2 rounded-full bg-primary py-3.5 font-semibold text-primary-foreground shadow-lg"
-        >
-          <MessageCircle className="size-5" aria-hidden />
-          Open local business chat
-        </Link>
-      </div>
+      {ownerId && businessOwnerId && businessOwnerId !== ownerId && (
+        <div className="fixed inset-x-0 bottom-0 mx-auto max-w-2xl p-3">
+          <Button
+            type="button"
+            className="w-full rounded-full py-3.5"
+            onClick={async () => {
+              setError("");
+              try {
+                const chatId = await openSharedDirectChat(ownerId, businessOwnerId);
+                await navigate({ to: "/chat/$id", params: { id: chatId } });
+              } catch (reason) {
+                setError(reason instanceof Error ? reason.message : "Could not open this chat.");
+              }
+            }}
+          >
+            <MessageCircle className="size-5" aria-hidden />
+            Message business
+          </Button>
+        </div>
+      )}
+      {!ownerId && businessOwnerId && (
+        <div className="fixed inset-x-0 bottom-0 mx-auto max-w-2xl p-3">
+          <Link
+            to="/welcome"
+            className="flex w-full items-center justify-center rounded-full bg-primary py-3.5 font-semibold text-primary-foreground shadow-lg"
+          >
+            Sign in to message this business
+          </Link>
+        </div>
+      )}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Add catalog item</DialogTitle>
             <DialogDescription>
-              Items remain in this browser profile and are not published to a shared market.
+              Catalog items are shared with visitors to this verified business.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={addItem} className="space-y-4">
@@ -193,8 +225,8 @@ function BusinessPage() {
                 {error}
               </p>
             )}
-            <Button type="submit" className="w-full rounded-full">
-              Add item
+            <Button type="submit" disabled={busy} className="w-full rounded-full">
+              {busy ? "Saving…" : "Add item"}
             </Button>
           </form>
         </DialogContent>
@@ -202,7 +234,7 @@ function BusinessPage() {
       {pick && (
         <SendItemModal
           item={pick}
-          contactId={business.contactId}
+          recipientId={business.ownerId ?? ""}
           businessId={business.id}
           ownerId={ownerId}
           onClose={() => setPick(null)}
@@ -214,22 +246,25 @@ function BusinessPage() {
 
 function SendItemModal({
   item,
-  contactId,
+  recipientId,
   businessId,
   ownerId,
   onClose,
 }: {
   item: CatalogItem;
-  contactId: string;
+  recipientId: string;
   businessId: string;
-  ownerId: string;
+  ownerId: string | null;
   onClose: () => void;
 }) {
   const [qty, setQty] = useState(1);
   const [error, setError] = useState("");
   const navigate = useNavigate();
-  const send = () => {
+  const send = async () => {
     try {
+      if (!ownerId) throw new Error("Sign in to contact this business.");
+      if (!recipientId) throw new Error("This business does not have a shared account yet.");
+      const contactId = await openSharedDirectChat(ownerId, recipientId);
       sendMessage(ownerId, contactId, {
         type: "product",
         businessId,
@@ -239,7 +274,7 @@ function SendItemModal({
         unit: item.unit,
         qty,
       });
-      void navigate({ to: "/chat/$id", params: { id: contactId } });
+      await navigate({ to: "/chat/$id", params: { id: contactId } });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save this enquiry.");
     }

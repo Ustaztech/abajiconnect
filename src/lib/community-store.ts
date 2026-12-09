@@ -1,5 +1,7 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { z } from "zod";
+import { supabase } from "@/integrations/supabase/client";
+import { moveLocalMessages, queueLocalMessages, refreshMessageSummaries } from "@/lib/chat-store";
 import {
   WARDS,
   type Artisan,
@@ -7,11 +9,28 @@ import {
   type CatalogItem,
   type ChatKind,
   type Contact,
+  type EmergencyContact,
   type StatusUpdate,
   type Ward,
 } from "@/lib/abaji-data";
 
 const KEY_PREFIX = "abaji.workspace.v1:";
+const SHARED_IDS_KEY_PREFIX = "abaji.workspace.shared-ids.v1:";
+const SharedIdsSchema = z.object({
+  chats: z.array(z.string()).default([]),
+  businesses: z.array(z.string()).default([]),
+  artisans: z.array(z.string()).default([]),
+  updates: z.array(z.string()).default([]),
+  emergencyContacts: z.array(z.string()).default([]),
+});
+type SharedIds = z.infer<typeof SharedIdsSchema>;
+const EMPTY_SHARED_IDS: SharedIds = {
+  chats: [],
+  businesses: [],
+  artisans: [],
+  updates: [],
+  emergencyContacts: [],
+};
 const WardSchema = z.enum(WARDS);
 const ContactSchema = z.object({
   id: z.string().uuid(),
@@ -31,6 +50,7 @@ const CatalogItemSchema = z.object({
 });
 const BusinessSchema = z.object({
   id: z.string().uuid(),
+  ownerId: z.string().uuid().optional(),
   name: z.string(),
   category: z.string(),
   ward: WardSchema,
@@ -51,16 +71,29 @@ const ArtisanSchema = z.object({
 });
 const StatusUpdateSchema = z.object({
   id: z.string().uuid(),
+  authorId: z.string().uuid().optional(),
   author: z.string(),
   initials: z.string(),
   text: z.string(),
   postedAt: z.number(),
 });
+const EmergencyContactSchema = z
+  .object({
+    id: z.string().optional(),
+    name: z.string(),
+    phone: z.string(),
+    note: z.string(),
+  })
+  .transform((contact) => ({
+    ...contact,
+    id: contact.id ?? `local-emergency-${encodeURIComponent(contact.phone)}`,
+  }));
 const WorkspaceSchema = z.object({
   chats: z.array(ContactSchema),
   businesses: z.array(BusinessSchema),
   artisans: z.array(ArtisanSchema),
   updates: z.array(StatusUpdateSchema),
+  emergencyContacts: z.array(EmergencyContactSchema).default([]),
 });
 
 export interface Workspace {
@@ -68,15 +101,49 @@ export interface Workspace {
   businesses: Business[];
   artisans: Artisan[];
   updates: StatusUpdate[];
+  emergencyContacts: EmergencyContact[];
+  error?: string | undefined;
 }
 
-const EMPTY: Workspace = { chats: [], businesses: [], artisans: [], updates: [] };
+const EMPTY: Workspace = {
+  chats: [],
+  businesses: [],
+  artisans: [],
+  updates: [],
+  emergencyContacts: [],
+};
+const PUBLIC_OWNER = "public";
 const cache = new Map<string, Workspace>();
 const loaded = new Set<string>();
 const listeners = new Map<string, Set<() => void>>();
 
 function keyFor(ownerId: string) {
   return `${KEY_PREFIX}${ownerId}`;
+}
+
+function sharedIdsKeyFor(ownerId: string) {
+  return `${SHARED_IDS_KEY_PREFIX}${ownerId}`;
+}
+
+function readSharedIds(ownerId: string): SharedIds {
+  if (typeof window === "undefined") return EMPTY_SHARED_IDS;
+  const raw = window.localStorage.getItem(sharedIdsKeyFor(ownerId));
+  return raw ? SharedIdsSchema.parse(JSON.parse(raw)) : EMPTY_SHARED_IDS;
+}
+
+function writeSharedIds(ownerId: string, ids: SharedIds) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(sharedIdsKeyFor(ownerId), JSON.stringify(ids));
+  } catch (error) {
+    throw new Error("Could not save shared record metadata on this device.", { cause: error });
+  }
+}
+
+function rememberSharedId(ownerId: string, collection: keyof SharedIds, id: string) {
+  const ids = readSharedIds(ownerId);
+  if (ids[collection].includes(id)) return;
+  writeSharedIds(ownerId, { ...ids, [collection]: [...ids[collection], id] });
 }
 
 function readWorkspace(ownerId: string): Workspace {
@@ -117,17 +184,11 @@ function subscribe(ownerId: string, listener: () => void) {
   };
 }
 
-export function useWorkspace(ownerId: string | null | undefined) {
-  const accountId = ownerId ?? "";
-  return useSyncExternalStore(
-    (listener) => subscribe(accountId, listener),
-    () => readWorkspace(accountId),
-    () => EMPTY,
-  );
-}
-
-export function getWorkspace(ownerId: string) {
-  return readWorkspace(ownerId);
+function setWorkspaceError(ownerId: string, error: unknown) {
+  const message = error instanceof Error ? error.message : "Could not load shared community data.";
+  const next = { ...readWorkspace(ownerId), error: message };
+  cache.set(ownerId, next);
+  listeners.get(ownerId)?.forEach((listener) => listener());
 }
 
 function initialsFor(name: string) {
@@ -140,6 +201,259 @@ function initialsFor(name: string) {
       .slice(0, 2)
       .toUpperCase() || "AC"
   );
+}
+
+function toWard(value: string): Ward {
+  return WARDS.find((ward) => ward === value) ?? WARDS[0];
+}
+
+function mergeById<T extends { id: string }>(localItems: T[], sharedItems: T[]) {
+  const merged = new Map(sharedItems.map((item) => [item.id, item]));
+  for (const item of localItems) {
+    if (!merged.has(item.id)) merged.set(item.id, item);
+  }
+  return [...merged.values()];
+}
+
+async function refreshSharedWorkspace(ownerId: string | null) {
+  const workspaceId = ownerId ?? PUBLIC_OWNER;
+  const [businessResult, artisanResult, updateResult, emergencyResult] = await Promise.all([
+    supabase.from("businesses").select("*").order("created_at", { ascending: false }),
+    supabase.from("artisans").select("*").order("created_at", { ascending: false }),
+    supabase
+      .from("status_updates")
+      .select("*")
+      .gt("expires_at", new Date().toISOString())
+      .order("created_at", { ascending: false }),
+    supabase.from("emergency_contacts").select("*").order("name"),
+  ]);
+  if (businessResult.error) throw businessResult.error;
+  if (artisanResult.error) throw artisanResult.error;
+  if (updateResult.error) throw updateResult.error;
+  if (emergencyResult.error) throw emergencyResult.error;
+
+  const businessRows = businessResult.data;
+  const catalogResult = businessRows.length
+    ? await supabase
+        .from("catalog_items")
+        .select("*")
+        .in(
+          "business_id",
+          businessRows.map((business) => business.id),
+        )
+    : { data: [], error: null };
+  if (catalogResult.error) throw catalogResult.error;
+
+  let sharedChats: Contact[] = [];
+  if (ownerId) {
+    const membershipResult = await supabase
+      .from("chat_members")
+      .select("chat_id")
+      .eq("user_id", ownerId);
+    if (membershipResult.error) throw membershipResult.error;
+    const chatIds = membershipResult.data.map((membership) => membership.chat_id);
+    if (chatIds.length) {
+      await refreshMessageSummaries(ownerId, chatIds);
+      const [chatResult, memberResult] = await Promise.all([
+        supabase.from("chats").select("*").in("id", chatIds),
+        supabase.from("chat_members").select("chat_id,user_id").in("chat_id", chatIds),
+      ]);
+      if (chatResult.error) throw chatResult.error;
+      if (memberResult.error) throw memberResult.error;
+
+      const peerIds = [
+        ...new Set(
+          memberResult.data.map((member) => member.user_id).filter((userId) => userId !== ownerId),
+        ),
+      ];
+      const profileResult = peerIds.length
+        ? await supabase.from("profiles").select("id,name,ward").in("id", peerIds)
+        : { data: [], error: null };
+      if (profileResult.error) throw profileResult.error;
+      const profiles = new Map(profileResult.data.map((profile) => [profile.id, profile]));
+      const localChats = readWorkspace(workspaceId).chats;
+
+      sharedChats = chatResult.data.map((chat) => {
+        const members = memberResult.data.filter((member) => member.chat_id === chat.id);
+        const peerId = members.find((member) => member.user_id !== ownerId)?.user_id;
+        const peer = peerId ? profiles.get(peerId) : undefined;
+        const local = localChats.find((item) => item.id === chat.id);
+        const name =
+          chat.kind === "direct" ? peer?.name || local?.name || "Direct chat" : chat.title;
+        return {
+          id: chat.id,
+          name,
+          initials: initialsFor(name),
+          ward: toWard(peer?.ward || chat.ward),
+          kind: chat.kind === "direct" ? "person" : chat.kind,
+          ...(local?.email ? { email: local.email } : {}),
+          members: members.length,
+        };
+      });
+    }
+  }
+
+  const catalogByBusiness = new Map<string, CatalogItem[]>();
+  for (const item of catalogResult.data) {
+    const items = catalogByBusiness.get(item.business_id) ?? [];
+    items.push({
+      id: item.id,
+      name: item.name,
+      price: Number(item.price),
+      unit: item.unit,
+      inStock: item.in_stock,
+    });
+    catalogByBusiness.set(item.business_id, items);
+  }
+
+  const sharedBusinesses: Business[] = businessRows.map((business) => ({
+    id: business.id,
+    ownerId: business.owner_id,
+    name: business.name,
+    category: business.category,
+    ward: toWard(business.ward),
+    verified: business.review_status === "approved",
+    hours: business.hours,
+    about: business.about,
+    contactId: business.id,
+    items: catalogByBusiness.get(business.id) ?? [],
+  }));
+  const sharedArtisans: Artisan[] = artisanResult.data.map((artisan) => ({
+    id: artisan.id,
+    name: artisan.name,
+    trade: artisan.trade,
+    ward: toWard(artisan.ward),
+    email: artisan.email,
+    phone: artisan.phone,
+    about: artisan.about,
+  }));
+  const sharedUpdates: StatusUpdate[] = updateResult.data.map((update) => ({
+    id: update.id,
+    authorId: update.author_id,
+    author: update.author_name,
+    initials: initialsFor(update.author_name),
+    text: update.text,
+    postedAt: new Date(update.created_at).getTime(),
+  }));
+
+  const local = readWorkspace(workspaceId);
+  const previousSharedIds = readSharedIds(workspaceId);
+  const nextSharedIds: SharedIds = {
+    chats: sharedChats.map((chat) => chat.id),
+    businesses: sharedBusinesses.map((business) => business.id),
+    artisans: sharedArtisans.map((artisan) => artisan.id),
+    updates: sharedUpdates.map((update) => update.id),
+    emergencyContacts: emergencyResult.data.map((contact) => contact.id),
+  };
+  const next: Workspace = {
+    chats: mergeById(
+      local.chats.filter((chat) => !previousSharedIds.chats.includes(chat.id)),
+      sharedChats,
+    ),
+    businesses: mergeById(
+      local.businesses.filter((business) => !previousSharedIds.businesses.includes(business.id)),
+      sharedBusinesses,
+    ),
+    artisans: mergeById(
+      local.artisans.filter((artisan) => !previousSharedIds.artisans.includes(artisan.id)),
+      sharedArtisans,
+    ),
+    updates: mergeById(
+      local.updates.filter((update) => !previousSharedIds.updates.includes(update.id)),
+      sharedUpdates,
+    ),
+    emergencyContacts: mergeById(
+      local.emergencyContacts.filter(
+        (contact) => !previousSharedIds.emergencyContacts.includes(contact.id),
+      ),
+      emergencyResult.data.map((contact) => ({
+        id: contact.id,
+        name: contact.name,
+        phone: contact.phone,
+        note: contact.note,
+      })),
+    ),
+  };
+  writeSharedIds(workspaceId, nextSharedIds);
+  if (ownerId) {
+    commit(ownerId, next);
+  } else {
+    loaded.add(workspaceId);
+    cache.set(workspaceId, next);
+    listeners.get(workspaceId)?.forEach((listener) => listener());
+  }
+}
+
+export function useWorkspace(ownerId: string | null | undefined) {
+  const accountId = ownerId ?? PUBLIC_OWNER;
+  useEffect(() => {
+    let active = true;
+    void refreshSharedWorkspace(ownerId ?? null).catch((error: unknown) => {
+      if (active) setWorkspaceError(accountId, error);
+    });
+
+    const channel = supabase
+      .channel(`workspace:${accountId}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "businesses" }, () => {
+        void refreshSharedWorkspace(ownerId ?? null).catch((error: unknown) => {
+          if (active) setWorkspaceError(accountId, error);
+        });
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "catalog_items" }, () => {
+        void refreshSharedWorkspace(ownerId ?? null).catch((error: unknown) => {
+          if (active) setWorkspaceError(accountId, error);
+        });
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "artisans" }, () => {
+        void refreshSharedWorkspace(ownerId ?? null).catch((error: unknown) => {
+          if (active) setWorkspaceError(accountId, error);
+        });
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "status_updates" }, () => {
+        void refreshSharedWorkspace(ownerId ?? null).catch((error: unknown) => {
+          if (active) setWorkspaceError(accountId, error);
+        });
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "emergency_contacts" }, () => {
+        void refreshSharedWorkspace(ownerId ?? null).catch((error: unknown) => {
+          if (active) setWorkspaceError(accountId, error);
+        });
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "chats" }, () => {
+        if (ownerId) {
+          void refreshSharedWorkspace(ownerId).catch((error: unknown) => {
+            if (active) setWorkspaceError(accountId, error);
+          });
+        }
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "chat_members" }, () => {
+        if (ownerId) {
+          void refreshSharedWorkspace(ownerId).catch((error: unknown) => {
+            if (active) setWorkspaceError(accountId, error);
+          });
+        }
+      })
+      .subscribe((status, error) => {
+        if (status === "CHANNEL_ERROR" && active) {
+          setWorkspaceError(accountId, error ?? new Error("Realtime connection failed."));
+        }
+      });
+
+    return () => {
+      active = false;
+      void supabase.removeChannel(channel);
+    };
+  }, [accountId, ownerId]);
+
+  return useSyncExternalStore(
+    (listener) => subscribe(accountId, listener),
+    () => readWorkspace(accountId),
+    () => EMPTY,
+  );
+}
+
+export function getWorkspace(ownerId: string) {
+  return readWorkspace(ownerId);
 }
 
 export function createChat(
@@ -171,6 +485,242 @@ export function getChat(ownerId: string, chatId: string) {
   return readWorkspace(ownerId).chats.find((chat) => chat.id === chatId);
 }
 
+export async function getSharedChat(ownerId: string, chatId: string) {
+  const cached = getChat(ownerId, chatId);
+
+  const { data: chat, error: chatError } = await supabase
+    .from("chats")
+    .select("*")
+    .eq("id", chatId)
+    .maybeSingle();
+  if (chatError) throw chatError;
+  if (!chat) {
+    if (!cached) return undefined;
+    if (cached.kind === "person") {
+      if (!cached.email) {
+        throw new Error("This saved contact has no email address and cannot be shared.");
+      }
+      const { data: matches, error: lookupError } = await supabase.rpc("lookup_user_by_email", {
+        _email: cached.email,
+      });
+      if (lookupError) throw lookupError;
+      const recipient = matches[0];
+      if (!recipient) throw new Error("This saved contact does not have an Abaji Connect account.");
+      const newChatId = await openSharedDirectChat(ownerId, recipient.id);
+      moveLocalMessages(ownerId, chatId, newChatId);
+      const workspace = readWorkspace(ownerId);
+      const sharedContact = workspace.chats.find((entry) => entry.id === newChatId);
+      if (!sharedContact) throw new Error("The shared conversation could not be loaded.");
+      commit(ownerId, {
+        ...workspace,
+        chats: [
+          ...(sharedContact ? [sharedContact] : []),
+          ...workspace.chats.filter((entry) => entry.id !== chatId && entry.id !== newChatId),
+        ],
+      });
+      return sharedContact;
+    }
+
+    const sharedKind = cached.kind === "channel" ? "channel" : "group";
+    const { data: importedChat, error: importError } = await supabase
+      .from("chats")
+      .insert({
+        id: cached.id,
+        kind: sharedKind,
+        title: cached.name,
+        ward: cached.ward,
+        created_by: ownerId,
+      })
+      .select("*")
+      .single();
+    if (importError) throw importError;
+    const { error: memberError } = await supabase.from("chat_members").insert({
+      chat_id: importedChat.id,
+      user_id: ownerId,
+      role: "owner",
+    });
+    if (memberError) {
+      const { error: cleanupError } = await supabase
+        .from("chats")
+        .delete()
+        .eq("id", importedChat.id);
+      if (cleanupError) {
+        throw new Error(
+          `Could not import this chat (${memberError.message}); cleanup also failed (${cleanupError.message}).`,
+        );
+      }
+      throw memberError;
+    }
+    const importedContact: Contact = { ...cached, kind: sharedKind, members: 1 };
+    rememberSharedId(ownerId, "chats", chatId);
+    const workspace = readWorkspace(ownerId);
+    queueLocalMessages(ownerId, chatId);
+    commit(ownerId, {
+      ...workspace,
+      chats: workspace.chats.map((entry) => (entry.id === chatId ? importedContact : entry)),
+    });
+    return importedContact;
+  }
+
+  rememberSharedId(ownerId, "chats", chatId);
+  queueLocalMessages(ownerId, chatId);
+
+  const { data: members, error: membersError } = await supabase
+    .from("chat_members")
+    .select("user_id")
+    .eq("chat_id", chatId);
+  if (membersError) throw membersError;
+  const peerId = members.find((member) => member.user_id !== ownerId)?.user_id;
+  const { data: peer, error: peerError } = peerId
+    ? await supabase.from("profiles").select("name,ward").eq("id", peerId).maybeSingle()
+    : { data: null, error: null };
+  if (peerError) throw peerError;
+
+  const name = chat.kind === "direct" ? peer?.name || "Direct chat" : chat.title;
+  const contact: Contact = {
+    id: chat.id,
+    name,
+    initials: initialsFor(name),
+    ward: toWard(peer?.ward || chat.ward),
+    kind: chat.kind === "direct" ? "person" : chat.kind,
+    members: members.length,
+  };
+  const workspace = readWorkspace(ownerId);
+  commit(ownerId, { ...workspace, chats: mergeById(workspace.chats, [contact]) });
+  return contact;
+}
+
+export async function openSharedDirectChat(ownerId: string, recipientId: string) {
+  const { data: chatId, error } = await supabase.rpc("open_direct_chat", {
+    _recipient_id: recipientId,
+  });
+  if (error) throw error;
+  const contact = await getSharedChat(ownerId, chatId);
+  if (!contact) throw new Error("The shared conversation could not be loaded.");
+  return chatId;
+}
+
+export async function createSharedChat(
+  ownerId: string,
+  input: {
+    name: string;
+    email?: string;
+    memberEmails?: string;
+    ward: Ward;
+    kind: Exclude<ChatKind, "business">;
+  },
+) {
+  const name = input.name.trim();
+  const email = input.email?.trim().toLowerCase();
+  if (!name) throw new Error("Enter a chat name.");
+  if (input.kind === "person" && !email) throw new Error("Enter the person's email address.");
+  if (email && !z.string().email().safeParse(email).success)
+    throw new Error("Enter a valid email address.");
+
+  let contact: Contact;
+  if (input.kind === "person") {
+    const { data: matches, error: lookupError } = await supabase.rpc("lookup_user_by_email", {
+      _email: email!,
+    });
+    if (lookupError) throw lookupError;
+    const recipient = matches[0];
+    if (!recipient) throw new Error("No Abaji Connect account uses that email address.");
+
+    const chatId = await openSharedDirectChat(ownerId, recipient.id);
+    contact = {
+      id: chatId,
+      name: recipient.name,
+      initials: initialsFor(recipient.name),
+      ward: toWard(recipient.ward),
+      kind: "person",
+      email,
+      members: 2,
+    };
+  } else {
+    const memberEmails = [
+      ...new Set(
+        (input.memberEmails ?? "")
+          .split(",")
+          .map((value) => value.trim().toLowerCase())
+          .filter(Boolean),
+      ),
+    ];
+    const invitees = [];
+    for (const memberEmail of memberEmails) {
+      if (!z.string().email().safeParse(memberEmail).success) {
+        throw new Error(`Invalid member email: ${memberEmail}`);
+      }
+      const { data: matches, error: lookupError } = await supabase.rpc("lookup_user_by_email", {
+        _email: memberEmail,
+      });
+      if (lookupError) throw lookupError;
+      const invitee = matches[0];
+      if (!invitee) throw new Error(`No Abaji Connect account uses ${memberEmail}.`);
+      if (invitee.id === ownerId) continue;
+      invitees.push({ user_id: invitee.id, email: memberEmail });
+    }
+
+    const { data: chat, error: chatError } = await supabase
+      .from("chats")
+      .insert({
+        kind: input.kind,
+        title: name,
+        ward: input.ward,
+        created_by: ownerId,
+      })
+      .select("*")
+      .single();
+    if (chatError) throw chatError;
+
+    const { error: memberError } = await supabase.from("chat_members").insert({
+      chat_id: chat.id,
+      user_id: ownerId,
+      role: "owner",
+    });
+    if (memberError) {
+      const { error: cleanupError } = await supabase.from("chats").delete().eq("id", chat.id);
+      if (cleanupError) {
+        throw new Error(
+          `Could not add you to the new chat (${memberError.message}); cleanup also failed (${cleanupError.message}).`,
+        );
+      }
+      throw memberError;
+    }
+    if (invitees.length) {
+      const { error: inviteError } = await supabase.from("chat_members").insert(
+        invitees.map((invitee) => ({
+          chat_id: chat.id,
+          user_id: invitee.user_id,
+          role: "member" as const,
+        })),
+      );
+      if (inviteError) {
+        const { error: cleanupError } = await supabase.from("chats").delete().eq("id", chat.id);
+        if (cleanupError) {
+          throw new Error(
+            `Could not invite all members (${inviteError.message}); cleanup also failed (${cleanupError.message}).`,
+          );
+        }
+        throw inviteError;
+      }
+    }
+
+    contact = {
+      id: chat.id,
+      name: chat.title,
+      initials: initialsFor(chat.title),
+      ward: toWard(chat.ward),
+      kind: input.kind,
+      members: 1 + invitees.length,
+    };
+  }
+
+  const workspace = readWorkspace(ownerId);
+  rememberSharedId(ownerId, "chats", contact.id);
+  commit(ownerId, { ...workspace, chats: mergeById(workspace.chats, [contact]) });
+  return contact;
+}
+
 export function createBusiness(
   ownerId: string,
   input: { name: string; category: string; ward: Ward; hours: string; about: string },
@@ -182,6 +732,7 @@ export function createBusiness(
   const contactId = crypto.randomUUID();
   const business: Business = {
     id: crypto.randomUUID(),
+    ownerId,
     name,
     category,
     ward: input.ward,
@@ -204,6 +755,45 @@ export function createBusiness(
     chats: [contact, ...workspace.chats],
     businesses: [business, ...workspace.businesses],
   });
+  return business;
+}
+
+export async function createSharedBusiness(
+  ownerId: string,
+  input: { name: string; category: string; ward: Ward; hours: string; about: string },
+) {
+  const name = input.name.trim();
+  const category = input.category.trim();
+  if (!name || !category) throw new Error("Enter a business name and category.");
+  const { data, error } = await supabase
+    .from("businesses")
+    .insert({
+      owner_id: ownerId,
+      name,
+      category,
+      ward: input.ward,
+      hours: input.hours.trim(),
+      about: input.about.trim(),
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+
+  const business: Business = {
+    id: data.id,
+    ownerId: data.owner_id,
+    name: data.name,
+    category: data.category,
+    ward: toWard(data.ward),
+    verified: data.review_status === "approved",
+    hours: data.hours,
+    about: data.about,
+    contactId: data.id,
+    items: [],
+  };
+  const workspace = readWorkspace(ownerId);
+  rememberSharedId(ownerId, "businesses", business.id);
+  commit(ownerId, { ...workspace, businesses: mergeById(workspace.businesses, [business]) });
   return business;
 }
 
@@ -240,6 +830,42 @@ export function addCatalogItem(
   return item;
 }
 
+export async function addSharedCatalogItem(
+  ownerId: string,
+  businessId: string,
+  input: { name: string; price: number; unit: string },
+) {
+  const name = input.name.trim();
+  const unit = input.unit.trim();
+  if (!name || !unit || !Number.isFinite(input.price) || input.price < 0) {
+    throw new Error("Enter a valid item name, price and unit.");
+  }
+  const { data, error } = await supabase
+    .from("catalog_items")
+    .insert({ business_id: businessId, name, price: input.price, unit })
+    .select("*")
+    .single();
+  if (error) throw error;
+  const item: CatalogItem = {
+    id: data.id,
+    name: data.name,
+    price: Number(data.price),
+    unit: data.unit,
+    inStock: data.in_stock,
+  };
+  const workspace = readWorkspace(ownerId);
+  const business = workspace.businesses.find((entry) => entry.id === businessId);
+  if (business) {
+    commit(ownerId, {
+      ...workspace,
+      businesses: workspace.businesses.map((entry) =>
+        entry.id === businessId ? { ...entry, items: mergeById(entry.items, [item]) } : entry,
+      ),
+    });
+  }
+  return item;
+}
+
 export function createArtisan(
   ownerId: string,
   input: { name: string; trade: string; ward: Ward; email: string; phone: string; about: string },
@@ -264,12 +890,52 @@ export function createArtisan(
   return artisan;
 }
 
+export async function createSharedArtisan(
+  ownerId: string,
+  input: { name: string; trade: string; ward: Ward; email: string; phone: string; about: string },
+) {
+  const name = input.name.trim();
+  const trade = input.trade.trim();
+  const email = input.email.trim().toLowerCase();
+  if (!name || !trade || !z.string().email().safeParse(email).success) {
+    throw new Error("Enter your name, trade and a valid email address.");
+  }
+  const { data, error } = await supabase
+    .from("artisans")
+    .insert({
+      user_id: ownerId,
+      name,
+      trade,
+      ward: input.ward,
+      email,
+      phone: input.phone.trim(),
+      about: input.about.trim(),
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  const artisan: Artisan = {
+    id: data.id,
+    name: data.name,
+    trade: data.trade,
+    ward: toWard(data.ward),
+    email: data.email,
+    phone: data.phone,
+    about: data.about,
+  };
+  const workspace = readWorkspace(ownerId);
+  rememberSharedId(ownerId, "artisans", artisan.id);
+  commit(ownerId, { ...workspace, artisans: mergeById(workspace.artisans, [artisan]) });
+  return artisan;
+}
+
 export function createUpdate(ownerId: string, input: { author: string; text: string }) {
   const author = input.author.trim();
   const text = input.text.trim();
   if (!author || !text) throw new Error("Write an update before posting.");
   const update: StatusUpdate = {
     id: crypto.randomUUID(),
+    authorId: ownerId,
     author,
     initials: initialsFor(author),
     text: text.slice(0, 700),
@@ -283,7 +949,47 @@ export function createUpdate(ownerId: string, input: { author: string; text: str
   return update;
 }
 
+export async function createSharedUpdate(ownerId: string, input: { author: string; text: string }) {
+  const author = input.author.trim();
+  const text = input.text.trim().slice(0, 700);
+  if (!author || !text) throw new Error("Write an update before posting.");
+  const { data, error } = await supabase
+    .from("status_updates")
+    .insert({ author_id: ownerId, author_name: author, text })
+    .select("*")
+    .single();
+  if (error) throw error;
+  const update: StatusUpdate = {
+    id: data.id,
+    authorId: data.author_id,
+    author: data.author_name,
+    initials: initialsFor(data.author_name),
+    text: data.text,
+    postedAt: new Date(data.created_at).getTime(),
+  };
+  const workspace = readWorkspace(ownerId);
+  rememberSharedId(ownerId, "updates", update.id);
+  commit(ownerId, { ...workspace, updates: mergeById(workspace.updates, [update]) });
+  return update;
+}
+
 export function deleteUpdate(ownerId: string, updateId: string) {
+  const workspace = readWorkspace(ownerId);
+  commit(ownerId, {
+    ...workspace,
+    updates: workspace.updates.filter((update) => update.id !== updateId),
+  });
+}
+
+export async function deleteSharedUpdate(ownerId: string, updateId: string) {
+  const { data, error } = await supabase
+    .from("status_updates")
+    .delete()
+    .eq("id", updateId)
+    .select("id")
+    .single();
+  if (error) throw error;
+  if (!data) throw new Error("This update could not be deleted.");
   const workspace = readWorkspace(ownerId);
   commit(ownerId, {
     ...workspace,

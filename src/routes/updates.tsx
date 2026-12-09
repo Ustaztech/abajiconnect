@@ -4,7 +4,7 @@ import { X } from "lucide-react";
 import { AppShell, Avatar } from "@/components/abaji/AppShell";
 import { Button } from "@/components/ui/button";
 import { useAccount } from "@/lib/account";
-import { createUpdate, deleteUpdate, useWorkspace } from "@/lib/community-store";
+import { createSharedUpdate, deleteSharedUpdate, useWorkspace } from "@/lib/community-store";
 import type { StatusUpdate } from "@/lib/abaji-data";
 
 export const Route = createFileRoute("/updates")({
@@ -13,7 +13,7 @@ export const Route = createFileRoute("/updates")({
       { title: "Updates — Abaji Connect" },
       {
         name: "description",
-        content: "Create short updates saved in your local Abaji Connect workspace.",
+        content: "Create short community updates that expire after 24 hours.",
       },
       { property: "og:title", content: "Abaji Updates" },
       { property: "og:description", content: "Local community updates." },
@@ -32,6 +32,8 @@ function Updates() {
   const [open, setOpen] = useState<StatusUpdate | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -39,23 +41,31 @@ function Updates() {
   }, []);
   const live = workspace.updates.filter((update) => now - update.postedAt < 24 * 3600e3);
 
-  const post = (event: React.FormEvent<HTMLFormElement>) => {
+  const post = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
+    setBusy(true);
     try {
       if (!ownerId) throw new Error("Sign in to post an update.");
-      createUpdate(ownerId, { author: signedInAccount?.name ?? "", text });
+      await createSharedUpdate(ownerId, { author: signedInAccount?.name ?? "", text });
       setText("");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not post this update.");
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
     <AppShell title="Updates">
-      <p className="px-4 pt-4 text-sm text-muted-foreground">
-        Updates are stored on this device and disappear from the list after 24 hours.
-      </p>
+      {workspace.error && (
+        <p
+          role="alert"
+          className="mx-4 mt-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
+        >
+          Shared updates could not load: {workspace.error}
+        </p>
+      )}
       <form onSubmit={post} className="space-y-3 p-4">
         <label htmlFor="update-text" className="sr-only">
           Write an update
@@ -67,16 +77,14 @@ function Updates() {
           disabled={!ownerId}
           value={text}
           onChange={(event) => setText(event.target.value)}
-          placeholder={
-            ownerId ? "Write an update saved on this device…" : "Sign in to create local updates"
-          }
+          placeholder={ownerId ? "Write an update for your community…" : "Sign in to post updates"}
           rows={3}
           className="w-full resize-y rounded-xl border bg-card p-3"
         />
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs text-muted-foreground">{text.length}/700</span>
-          <Button type="submit" disabled={!ownerId} className="rounded-full">
-            Post update
+          <Button type="submit" disabled={!ownerId || busy} className="rounded-full">
+            {busy ? "Posting…" : "Post update"}
           </Button>
         </div>
         {!ownerId && (
@@ -127,16 +135,29 @@ function Updates() {
           <div className="flex items-center justify-between">
             <span className="font-semibold">{open.author}</span>
             <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  if (ownerId) deleteUpdate(ownerId, open.id);
-                  setOpen(null);
-                }}
-                className="rounded-full px-3 py-1 text-sm underline"
-              >
-                Delete
-              </button>
+              {ownerId && open.authorId === ownerId && (
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={async () => {
+                    setDeleting(true);
+                    setError("");
+                    try {
+                      await deleteSharedUpdate(ownerId, open.id);
+                      setOpen(null);
+                    } catch (reason) {
+                      setError(
+                        reason instanceof Error ? reason.message : "Could not delete this update.",
+                      );
+                    } finally {
+                      setDeleting(false);
+                    }
+                  }}
+                  className="rounded-full px-3 py-1 text-sm underline disabled:opacity-50"
+                >
+                  {deleting ? "Deleting…" : "Delete"}
+                </button>
+              )}
               <button type="button" onClick={() => setOpen(null)} aria-label="Close update">
                 <X className="size-6" />
               </button>
@@ -145,7 +166,12 @@ function Updates() {
           <p className="m-auto max-w-md text-center font-display text-3xl font-bold leading-snug">
             {open.text}
           </p>
-          <p className="text-center text-sm opacity-80">Saved only on this device</p>
+          {error && (
+            <p role="alert" className="rounded-lg bg-background/15 p-3 text-sm">
+              {error}
+            </p>
+          )}
+          <p className="text-center text-sm opacity-80">Visible for 24 hours</p>
         </div>
       )}
     </AppShell>

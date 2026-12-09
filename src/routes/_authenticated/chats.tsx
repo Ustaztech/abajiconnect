@@ -12,7 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useAccount } from "@/lib/account";
 import { type Contact, type Ward, WARDS } from "@/lib/abaji-data";
-import { createChat, useWorkspace } from "@/lib/community-store";
+import { createSharedChat, useWorkspace } from "@/lib/community-store";
 import { previewOf, useAllMessages } from "@/lib/chat-store";
 
 export const Route = createFileRoute("/_authenticated/chats")({
@@ -21,8 +21,7 @@ export const Route = createFileRoute("/_authenticated/chats")({
       { title: "Chats — Abaji Connect" },
       {
         name: "description",
-        content:
-          "Create local conversations with neighbours, traders and community groups in Abaji.",
+        content: "Chat with neighbours, traders and community groups in Abaji.",
       },
       { property: "og:title", content: "Abaji Connect" },
       { property: "og:description", content: "Chat, trade and stay informed in Abaji." },
@@ -79,6 +78,8 @@ function Chats() {
   const [email, setEmail] = useState("");
   const [ward, setWard] = useState<Ward>(WARDS[0]);
   const [error, setError] = useState("");
+  const [memberEmails, setMemberEmails] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const query = q.trim().toLocaleLowerCase();
   const rows = workspace.chats
     .filter((chat) => filter === "all" || chat.kind === filter)
@@ -92,23 +93,28 @@ function Chats() {
     )
     .sort((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0));
 
-  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
+    setSubmitting(true);
     try {
       if (!ownerId) throw new Error("Your account is still loading. Try again in a moment.");
-      const chat = createChat(ownerId, {
+      const chat = await createSharedChat(ownerId, {
         name,
         ...(kind === "person" ? { email } : {}),
+        ...(kind !== "person" ? { memberEmails } : {}),
         ward,
         kind,
       });
       setCreateOpen(false);
       setName("");
       setEmail("");
+      setMemberEmails("");
       void navigate({ to: "/chat/$id", params: { id: chat.id } });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not create this chat.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -127,9 +133,14 @@ function Chats() {
         </Button>
       }
     >
-      <p className="px-4 pt-3 text-xs text-muted-foreground">
-        Conversations are stored on this device only until shared messaging is connected.
-      </p>
+      {workspace.error && (
+        <p
+          role="alert"
+          className="mx-4 mt-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
+        >
+          Shared chats could not load: {workspace.error}
+        </p>
+      )}
       <div className="space-y-3 p-3">
         <label className="flex items-center gap-2 rounded-full bg-muted px-4 py-2.5 focus-within:ring-2 focus-within:ring-ring">
           <Search className="size-4 text-muted-foreground" aria-hidden />
@@ -196,7 +207,7 @@ function Chats() {
             <p className="mt-1 text-sm text-muted-foreground">
               {workspace.chats.length
                 ? "Try another search or choose a different filter."
-                : "Create a person, group or channel. It will be saved only on this device."}
+                : "Start a direct conversation or create a group or channel."}
             </p>
             {!workspace.chats.length && (
               <Button className="mt-4 rounded-full" onClick={() => setCreateOpen(true)}>
@@ -212,7 +223,8 @@ function Chats() {
           <DialogHeader>
             <DialogTitle>Create a chat</DialogTitle>
             <DialogDescription>
-              Add a local contact or create a group. This won’t notify or invite other accounts yet.
+              Direct chats require an existing account. For groups and channels, enter members’
+              account emails, separated by commas.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={submit} className="space-y-4">
@@ -229,7 +241,9 @@ function Chats() {
               </select>
             </label>
             <label className="block text-sm font-medium">
-              {kind === "person" ? "Person’s name" : `${KIND_LABEL[kind]} name`}
+              {kind === "person"
+                ? "Person’s name (for your reference)"
+                : `${KIND_LABEL[kind]} name`}
               <input
                 required
                 maxLength={60}
@@ -247,6 +261,19 @@ function Chats() {
                   maxLength={254}
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
+                  className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+                />
+              </label>
+            )}
+            {kind !== "person" && (
+              <label className="block text-sm font-medium">
+                Invite members by email
+                <input
+                  type="text"
+                  maxLength={1000}
+                  value={memberEmails}
+                  onChange={(event) => setMemberEmails(event.target.value)}
+                  placeholder="person@example.com, another@example.com"
                   className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
                 />
               </label>
@@ -270,8 +297,8 @@ function Chats() {
                 {error}
               </p>
             )}
-            <Button type="submit" className="w-full rounded-full">
-              Create chat
+            <Button type="submit" disabled={submitting} className="w-full rounded-full">
+              {submitting ? "Creating…" : "Create chat"}
             </Button>
           </form>
         </DialogContent>

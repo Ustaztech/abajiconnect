@@ -1,4 +1,4 @@
-import { Check, Play, Pause, ShoppingBag } from "lucide-react";
+import { AlertCircle, Check, CheckCheck, Clock, Play, Pause, ShoppingBag } from "lucide-react";
 import { useRef, useState } from "react";
 import type { Message, MsgStatus } from "@/lib/chat-store";
 import { naira } from "@/lib/abaji-data";
@@ -6,6 +6,11 @@ import { Waveform } from "./VoiceRecorder";
 
 const STATUS: Record<MsgStatus, { icon: typeof Check; label: string; cls: string }> = {
   saved: { icon: Check, label: "Saved on this device", cls: "" },
+  pending: { icon: Clock, label: "Waiting to send", cls: "" },
+  failed: { icon: AlertCircle, label: "Message failed to send", cls: "text-destructive" },
+  sent: { icon: Check, label: "Sent", cls: "" },
+  delivered: { icon: CheckCheck, label: "Delivered", cls: "" },
+  read: { icon: CheckCheck, label: "Read", cls: "text-primary" },
 };
 
 export function MessageBubble({ m }: { m: Message }) {
@@ -29,15 +34,16 @@ export function MessageBubble({ m }: { m: Message }) {
 function Body({ m }: { m: Message }) {
   const b = m.body;
   if (b.type === "text") return <p className="whitespace-pre-wrap break-words">{b.text}</p>;
-  if (b.type === "image")
+  if (b.type === "image" && (b.url || b.dataUrl))
     return (
       <img
-        src={b.dataUrl}
+        src={b.url ?? b.dataUrl}
         alt={b.caption ?? "Shared photo"}
         loading="lazy"
         className="max-h-72 rounded-lg"
       />
     );
+  if (b.type === "image") return <p>Photo unavailable</p>;
   if (b.type === "voice")
     return <VoicePlayer {...(b.url ? { url: b.url } : {})} peaks={b.peaks} dur={b.durationSec} />;
   return (
