@@ -69,3 +69,7 @@ In the Render service's **Environment** settings, add `NITRO_PRESET` with value 
 No extra Render storage variables are needed. Do not add a Supabase service-role key to the app or expose it in the browser.
 
 The only allowed administrator is `yahayazaid2021@gmail.com`. Apply the primary admin role migration after this account exists in Supabase Auth. Remove the obsolete `ADMIN_USER_IDS` variable from the Render service if it is still configured; it is no longer used. Protect the account with a strong unique password and Supabase MFA where available.
+
+### Deploying on Vercel
+
+The app uses TanStack Start with Nitro. For the Vercel project, set `NITRO_PRESET=vercel` for Production, Preview, and Development. Add the same Supabase and Resend environment variables listed above; set `PUBLIC_APP_URL` to the Vercel production URL. Do not configure a Supabase service-role key. Connect `Ustaztech/abajiconnect` to the Vercel project for Git-based deployments, or run `vercel deploy --prod` from this repository after adding the variables. Supabase Auth's allowed redirect URLs must include the Vercel `/reset-password` URL.
