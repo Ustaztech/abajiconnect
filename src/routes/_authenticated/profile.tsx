@@ -218,6 +218,10 @@ function Profile() {
             <Camera className="size-4" />
             {uploading ? "Uploading…" : "Change profile photo"}
           </Button>
+          <p className="max-w-sm text-center text-xs text-muted-foreground">
+            Your photo appears on your profile and in Status. Visibility follows your profile photo
+            privacy setting.
+          </p>
         </div>
         <p className="break-all text-center text-sm text-muted-foreground">
           {account ? account.email : ""}

@@ -1,7 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
-import { createModerationEmail, createWelcomeEmail, sendResendEmail } from "@/lib/resend-email";
+import {
+  createEmailTest,
+  createModerationEmail,
+  createWelcomeEmail,
+  sendResendEmail,
+} from "@/lib/resend-email";
 
 describe("Resend emails", () => {
+  it("creates a branded email-delivery test with an escaped app link", () => {
+    const message = createEmailTest("https://abaji-connect.onrender.com/?source=admin&test=true");
+
+    expect(message.subject).toBe("Abaji Connect email test");
+    expect(message.text).toContain("test of Resend email delivery");
+    expect(message.html).toContain("Email delivery is working");
+    expect(message.html).toContain(
+      'href="https://abaji-connect.onrender.com/?source=admin&amp;test=true"',
+    );
+  });
+
   it("creates a branded welcome email with an escaped app link", () => {
     const message = createWelcomeEmail(
       "https://abaji-connect.onrender.com/?source=welcome&campaign=signup",

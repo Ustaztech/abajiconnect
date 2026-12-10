@@ -18,17 +18,9 @@ In the Supabase dashboard, open **Authentication → Providers → Email** and d
 
 ### Shared community database
 
-Apply [`supabase/migrations/20261208120000_shared_community.sql`](./supabase/migrations/20261208120000_shared_community.sql), [`supabase/migrations/20261209220000_supabase_profile_avatars.sql`](./supabase/migrations/20261209220000_supabase_profile_avatars.sql), [`supabase/migrations/20261209230000_conversation_and_status_media.sql`](./supabase/migrations/20261209230000_conversation_and_status_media.sql), [`supabase/migrations/20261209233100_admin_moderation_email.sql`](./supabase/migrations/20261209233100_admin_moderation_email.sql), [`supabase/migrations/20261210000100_audio_status_updates.sql`](./supabase/migrations/20261210000100_audio_status_updates.sql), [`supabase/migrations/20261210020000_community_trust_privacy.sql`](./supabase/migrations/20261210020000_community_trust_privacy.sql), [`supabase/migrations/20261210030000_admin_email_lockdown.sql`](./supabase/migrations/20261210030000_admin_email_lockdown.sql), and [`supabase/migrations/20261210040000_unread_message_counts.sql`](./supabase/migrations/20261210040000_unread_message_counts.sql) in **Supabase → SQL Editor → New query**, in that order. The first creates shared community tables and Realtime policies; the second creates the profile-avatar bucket; the third creates a private bucket for member-only chat media and active status media; the fourth adds admin-only owner-email lookup for moderation emails; the fifth permits media-only statuses; the sixth adds reports, approved community posters, seller contact, privacy enforcement, private profile-photo access, and admin user lookup; the seventh restricts admin and moderator authorization to the single configured administrator email; the eighth adds a secure unread-count RPC for conversation badges. Keep the existing `drizzle/migrations/0000_create_account_profiles.sql` profile migration applied first.
+Apply [`supabase/migrations/20261208120000_shared_community.sql`](./supabase/migrations/20261208120000_shared_community.sql), [`supabase/migrations/20261209220000_supabase_profile_avatars.sql`](./supabase/migrations/20261209220000_supabase_profile_avatars.sql), [`supabase/migrations/20261209230000_conversation_and_status_media.sql`](./supabase/migrations/20261209230000_conversation_and_status_media.sql), [`supabase/migrations/20261209233100_admin_moderation_email.sql`](./supabase/migrations/20261209233100_admin_moderation_email.sql), [`supabase/migrations/20261210000100_audio_status_updates.sql`](./supabase/migrations/20261210000100_audio_status_updates.sql), [`supabase/migrations/20261210020000_community_trust_privacy.sql`](./supabase/migrations/20261210020000_community_trust_privacy.sql), [`supabase/migrations/20261210030000_admin_email_lockdown.sql`](./supabase/migrations/20261210030000_admin_email_lockdown.sql), [`supabase/migrations/20261210040000_unread_message_counts.sql`](./supabase/migrations/20261210040000_unread_message_counts.sql), [`supabase/migrations/20261210210000_primary_admin_role.sql`](./supabase/migrations/20261210210000_primary_admin_role.sql), and [`supabase/migrations/20261210220000_chat_typing_presence.sql`](./supabase/migrations/20261210220000_chat_typing_presence.sql) in **Supabase → SQL Editor → New query**, in that order. The first creates shared community tables and Realtime policies; the second creates the profile-avatar bucket; the third creates a private bucket for member-only chat media and active status media; the fourth adds admin-only owner-email lookup for moderation emails; the fifth permits media-only statuses; the sixth adds reports, approved community posters, seller contact, privacy enforcement, private profile-photo access, and admin user lookup; the seventh restricts admin and moderator authorization to the single configured administrator email; the eighth adds a secure unread-count RPC for conversation badges; the ninth grants the `admin` role to the existing Supabase Auth account `yahayazaid2021@gmail.com`; the tenth authorizes private typing presence only for chat members. Create the Auth account before applying the primary-admin migration. Keep the existing `drizzle/migrations/0000_create_account_profiles.sql` profile migration applied first, and disable **Realtime → Settings → Allow public access** so private-channel authorization is enforced.
 
-Only `yahayazaid2021@gmail.com` can access the admin panel or perform administrator actions. Access is checked against the signed-in Supabase Auth email and enforced again in database role checks. The admin management link is shown only when this account also has the `admin` role. After applying the migrations, make sure that account has an `admin` row in `public.user_roles`, using its Supabase Auth **User UID**:
-
-```sql
-INSERT INTO public.user_roles (user_id, role)
-VALUES ('<SUPABASE_AUTH_USER_UUID>', 'admin')
-ON CONFLICT (user_id, role) DO NOTHING;
-```
-
-Never put an email or password in `user_roles`.
+Only `yahayazaid2021@gmail.com` can access the admin panel or perform administrator actions. Access is checked against the signed-in Supabase Auth email and enforced again in database role checks. The final migration grants this account the `admin` role using its Auth UID; it never stores an email or password in `user_roles`.
 
 ```sh
 git clone <this-repository-url>
@@ -47,7 +39,7 @@ No additional storage credentials or environment variables are required; uploads
 
 The authenticated `/admin` route checks the signed-in Supabase Auth email on the server and requires the account to have the `admin` role. Only `yahayazaid2021@gmail.com` is allowed. Other accounts cannot gain admin access by being assigned an `admin` or `moderator` database role. Approved posters can still be managed through `user_roles`. LocalStorage and client-side role flags are never authorization.
 
-The admin panel supports account details, approved-poster role assignment, business/artisan review, report review/removal, update moderation, emergency-contact management, and password-reset email requests. Listing badges mean an administrator reviewed the listing; they are not a guarantee of work quality. New accounts receive a blue-and-gold welcome email; a failed delivery can be retried during the first 24 hours after signup. Business and artisan owners are emailed after a moderation decision. Configure server-only `RESEND_API_KEY`, `RESEND_FROM_EMAIL` (an address verified by Resend), and `PUBLIC_APP_URL`; email delivery failure does not undo account creation or a moderation decision. Admin announcements remain disabled until recipient opt-in and unsubscribe handling are implemented. Do not expose service-role credentials to the browser.
+The admin panel supports account details, approved-poster role assignment, business/artisan review, report review/removal, update moderation, emergency-contact management, and password-reset email requests. Listing badges mean an administrator reviewed the listing; they are not a guarantee of work quality. New accounts receive a blue-and-gold welcome email; a failed delivery can be retried during the first 24 hours after signup. Business and artisan owners are emailed after a moderation decision. The Email section lets the primary admin send a branded test message to their own address. Configure server-only `RESEND_API_KEY`, `RESEND_FROM_EMAIL` (an address verified by Resend), and `PUBLIC_APP_URL`; email delivery failure does not undo account creation or a moderation decision. Admin announcements remain disabled until recipient opt-in and unsubscribe handling are implemented. Do not expose service-role credentials to the browser.
 
 Password reset emails use Supabase Auth. In **Authentication → URL Configuration**, add `https://abaji-connect.onrender.com/reset-password` to the allowed redirect URLs (replace the host with your production domain if different). The `/welcome` sign-in screen can send a reset link; administrators can request one from the user list. Users can choose who sees their profile photo/status and who can start or continue a direct chat. “Contacts” means people already in a direct chat; defaults preserve the app's existing everyone-visible behavior.
 
@@ -62,18 +54,18 @@ If configuring a Web Service manually, use the **Node** runtime and set:
 
 In the Render service's **Environment** settings, add `NITRO_PRESET` with value `node-server` so the production build targets Render's Node runtime. Also configure:
 
-| Key                             | Value                                                          |
-| ------------------------------- | -------------------------------------------------------------- |
-| `VITE_SUPABASE_URL`             | Your Supabase project URL                                      |
-| `VITE_SUPABASE_PUBLISHABLE_KEY` | Your Supabase publishable key                                  |
-| `SUPABASE_URL`                  | The same Supabase project URL, for server functions            |
-| `SUPABASE_PUBLISHABLE_KEY`      | The same publishable key, for server functions                 |
-| `PUBLIC_APP_URL`                | Public app origin used for administrator password-reset emails |
-| `RESEND_API_KEY`                | Resend API key; server-only secret                             |
-| `RESEND_FROM_EMAIL`             | Sender address verified in Resend                              |
+| Key                             | Value                                                   |
+| ------------------------------- | ------------------------------------------------------- |
+| `VITE_SUPABASE_URL`             | Your Supabase project URL                               |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Your Supabase publishable key                           |
+| `SUPABASE_URL`                  | The same Supabase project URL, for server functions     |
+| `SUPABASE_PUBLISHABLE_KEY`      | The same publishable key, for server functions          |
+| `PUBLIC_APP_URL`                | Public app origin used in email links and test messages |
+| `RESEND_API_KEY`                | Resend API key; server-only secret                      |
+| `RESEND_FROM_EMAIL`             | Sender address verified in Resend                       |
 
 `DATABASE_URL` is only needed when running Drizzle migration tooling; it is not required by the app at runtime.
 
 No extra Render storage variables are needed. Do not add a Supabase service-role key to the app or expose it in the browser.
 
-The only allowed administrator is `yahayazaid2021@gmail.com`. Seed that account's `admin` role in Supabase as shown above. Remove the obsolete `ADMIN_USER_IDS` variable from the Render service if it is still configured; it is no longer used. Protect the account with a strong unique password and Supabase MFA where available.
+The only allowed administrator is `yahayazaid2021@gmail.com`. Apply the primary admin role migration after this account exists in Supabase Auth. Remove the obsolete `ADMIN_USER_IDS` variable from the Render service if it is still configured; it is no longer used. Protect the account with a strong unique password and Supabase MFA where available.

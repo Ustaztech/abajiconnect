@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ImagePlus, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ImagePlus, Plus, X } from "lucide-react";
 import { AppShell, Avatar } from "@/components/abaji/AppShell";
 import { ReportDialog } from "@/components/abaji/ReportDialog";
 import { StatusVoiceRecorder, type StatusAudioType } from "@/components/abaji/VoiceRecorder";
@@ -12,6 +12,7 @@ import { WARDS, type Ward } from "@/lib/abaji-data";
 import {
   createSharedUpdate,
   deleteSharedUpdate,
+  getVisibleProfileAvatarUrls,
   getStatusMediaUrl,
   useWorkspace,
 } from "@/lib/community-store";
@@ -28,12 +29,12 @@ type CommunityAnnouncement = Tables<"community_announcements"> & { publisherName
 export const Route = createFileRoute("/updates")({
   head: () => ({
     meta: [
-      { title: "Updates — Abaji Connect" },
+      { title: "Status — Abaji Connect" },
       {
         name: "description",
-        content: "Create short community updates that expire after 24 hours.",
+        content: "Share and view community status updates that expire after 24 hours.",
       },
-      { property: "og:title", content: "Abaji Updates" },
+      { property: "og:title", content: "Abaji Status" },
       { property: "og:description", content: "Local community updates." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
@@ -55,16 +56,21 @@ function Updates() {
   const [announcementBusy, setAnnouncementBusy] = useState(false);
   const [canPostAnnouncement, setCanPostAnnouncement] = useState(false);
   const [checkingPosterRole, setCheckingPosterRole] = useState(Boolean(ownerId));
-  const [open, setOpen] = useState<StatusUpdate | null>(null);
+  const [openStories, setOpenStories] = useState<StatusUpdate[] | null>(null);
+  const [openIndex, setOpenIndex] = useState(0);
   const [text, setText] = useState("");
   const [media, setMedia] = useState<StatusMedia | null>(null);
   const [openMediaUrl, setOpenMediaUrl] = useState("");
+  const [statusAvatarUrls, setStatusAvatarUrls] = useState<Map<string, string>>(new Map());
+  const [statusAvatarError, setStatusAvatarError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [recordingVoice, setRecordingVoice] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [now, setNow] = useState(Date.now());
   const mediaInput = useRef<HTMLInputElement>(null);
+  const open = openStories?.[openIndex] ?? null;
+  const openAvatarUrl = open?.authorId ? statusAvatarUrls.get(open.authorId) : undefined;
   const loadAnnouncements = useCallback(async () => {
     const { data, error: announcementsError } = await supabase
       .from("community_announcements")
@@ -160,14 +166,101 @@ function Updates() {
   const live = workspace.updates.filter(
     (update) => now < (update.expiresAt ?? update.postedAt + 24 * 3600e3),
   );
+  const statusGroups = [
+    ...live
+      .reduce((groups, update) => {
+        const key = update.authorId || update.author;
+        const group = groups.get(key);
+        if (group) {
+          group.updates.push(update);
+        } else {
+          groups.set(key, {
+            key,
+            authorId: update.authorId,
+            author: update.author,
+            initials: update.initials,
+            updates: [update],
+          });
+        }
+        return groups;
+      }, new Map<string, { key: string; authorId?: string | undefined; author: string; initials: string; updates: StatusUpdate[] }>())
+      .values(),
+  ].map((group) => ({
+    ...group,
+    updates: group.updates.sort((a, b) => a.postedAt - b.postedAt),
+  }));
+  const ownStatus = statusGroups.find((group) => group.authorId === ownerId);
+  const recentStatuses = statusGroups.filter((group) => group.authorId !== ownerId);
+  const statusAuthorIdsKey = [
+    ...new Set(live.flatMap((update) => (update.authorId ? [update.authorId] : []))),
+  ]
+    .sort()
+    .join(",");
+
+  useEffect(() => {
+    let active = true;
+    setStatusAvatarError("");
+    if (!statusAuthorIdsKey) {
+      setStatusAvatarUrls(new Map());
+      return () => {
+        active = false;
+      };
+    }
+    void getVisibleProfileAvatarUrls(statusAuthorIdsKey.split(","))
+      .then((avatars) => {
+        if (active) setStatusAvatarUrls(avatars);
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setStatusAvatarError(
+            reason instanceof Error ? reason.message : "Could not load permitted profile photos.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [statusAuthorIdsKey, ownerId]);
+
+  useEffect(() => {
+    let active = true;
+    setOpenMediaUrl("");
+    if (!open?.mediaPath) return;
+    void getStatusMediaUrl(open.mediaPath, open.expiresAt ?? open.postedAt + 24 * 3600e3)
+      .then((url) => {
+        if (active) setOpenMediaUrl(url);
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setError(reason instanceof Error ? reason.message : "Could not open this status media.");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [open?.id, open?.mediaPath, open?.expiresAt, open?.postedAt]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenStories(null);
+      if (event.key === "ArrowRight") {
+        if (openStories && openIndex + 1 >= openStories.length) setOpenStories(null);
+        else setOpenIndex((current) => current + 1);
+      }
+      if (event.key === "ArrowLeft") setOpenIndex((current) => Math.max(0, current - 1));
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, openIndex, openStories]);
 
   const post = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
     setBusy(true);
     try {
-      if (!ownerId) throw new Error("Sign in to post an update.");
-      if (!text.trim() && !media) throw new Error("Write an update or add media before posting.");
+      if (!ownerId) throw new Error("Sign in to add a status.");
+      if (!text.trim() && !media) throw new Error("Write a status or add media before posting.");
       await createSharedUpdate(ownerId, {
         author: signedInAccount?.name ?? "",
         text,
@@ -176,7 +269,7 @@ function Updates() {
       setText("");
       setMedia(null);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not post this update.");
+      setError(reason instanceof Error ? reason.message : "Could not post this status.");
     } finally {
       setBusy(false);
     }
@@ -237,25 +330,15 @@ function Updates() {
     }
   };
 
-  const openUpdate = async (update: StatusUpdate) => {
-    setOpen(update);
+  const openUpdate = (updates: StatusUpdate[]) => {
+    setOpenStories(updates);
+    setOpenIndex(0);
     setOpenMediaUrl("");
     setError("");
-    if (!update.mediaPath) return;
-    try {
-      setOpenMediaUrl(
-        await getStatusMediaUrl(
-          update.mediaPath,
-          update.expiresAt ?? update.postedAt + 24 * 3600e3,
-        ),
-      );
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not open this update media.");
-    }
   };
 
   return (
-    <AppShell title="Updates">
+    <AppShell title="Status">
       {workspace.error && (
         <p
           role="alert"
@@ -264,6 +347,103 @@ function Updates() {
           Shared updates could not load: {workspace.error}
         </p>
       )}
+      <section aria-labelledby="status-updates-title" className="space-y-3 border-b p-4">
+        <div>
+          <h2 id="status-updates-title" className="font-display text-xl font-bold">
+            Status
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Photos, videos, voice notes and text disappear after 24 hours. Your privacy settings
+            control who can see your status.
+          </p>
+        </div>
+        {statusAvatarError && (
+          <p role="status" className="text-xs text-muted-foreground">
+            Profile photos could not load: {statusAvatarError}
+          </p>
+        )}
+        <button
+          type="button"
+          disabled={!ownerId}
+          onClick={() => {
+            if (ownStatus) openUpdate(ownStatus.updates);
+            else document.getElementById("update-text")?.focus();
+          }}
+          className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-muted disabled:opacity-70"
+        >
+          <span className="relative rounded-full p-0.5 ring-2 ring-primary">
+            <Avatar
+              initials={
+                signedInAccount?.name
+                  .split(/\s+/)
+                  .map((part) => part[0] ?? "")
+                  .join("")
+                  .slice(0, 2)
+                  .toUpperCase() || "AC"
+              }
+              {...(signedInAccount?.avatarUrl ? { src: signedInAccount.avatarUrl } : {})}
+            />
+            <span className="absolute -bottom-0.5 -right-0.5 grid size-6 place-items-center rounded-full border-2 border-background bg-primary text-primary-foreground">
+              <Plus className="size-4" aria-hidden />
+            </span>
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold">My status</span>
+            <span className="block truncate text-sm text-muted-foreground">
+              {ownStatus
+                ? `${ownStatus.updates.length} active status${ownStatus.updates.length === 1 ? "" : "es"} · Tap to view`
+                : ownerId
+                  ? "Tap to add a status"
+                  : "Sign in to add a status"}
+            </span>
+          </span>
+        </button>
+        {recentStatuses.length > 0 && (
+          <>
+            <h3 className="pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Recent updates
+            </h3>
+            <ul className="divide-y">
+              {recentStatuses.map((group) => {
+                const latest = group.updates[group.updates.length - 1];
+                const avatarUrl = group.authorId ? statusAvatarUrls.get(group.authorId) : undefined;
+                return (
+                  <li key={group.key}>
+                    <button
+                      type="button"
+                      onClick={() => openUpdate(group.updates)}
+                      className="flex w-full items-center gap-3 rounded-xl px-2 py-3 text-left hover:bg-muted"
+                    >
+                      <span className="rounded-full p-0.5 ring-2 ring-primary">
+                        <Avatar
+                          initials={group.initials}
+                          {...(avatarUrl ? { src: avatarUrl } : {})}
+                        />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold">{group.author}</span>
+                        <span className="block truncate text-sm text-muted-foreground">
+                          {latest?.mediaPath ? `${statusMediaLabel(latest.mediaType)} · ` : ""}
+                          {latest?.text || "Shared a status"}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {Math.max(0, Math.floor((now - (latest?.postedAt ?? now)) / 3600e3))}h ago
+                          {group.updates.length > 1 ? ` · ${group.updates.length} updates` : ""}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+        {live.length === 0 && (
+          <p className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
+            No recent statuses. Add a photo, video, voice note or text to start.
+          </p>
+        )}
+      </section>
       <section aria-labelledby="community-notices-title" className="space-y-3 p-4">
         <div>
           <h2 id="community-notices-title" className="font-display text-xl font-bold">
@@ -323,7 +503,7 @@ function Updates() {
           <p className="text-xs text-muted-foreground">
             {ownerId
               ? "Your account is not an approved poster. Ask an administrator to review your request."
-              : "Sign in to post an update. Public notices are limited to approved posters."}
+              : "Sign in to publish a public notice. Public notices are limited to approved posters."}
           </p>
         ) : null}
         <ul className="space-y-2">
@@ -356,8 +536,9 @@ function Updates() {
         </ul>
       </section>
       <form onSubmit={post} className="space-y-3 p-4">
+        <h2 className="font-semibold">Add to my status</h2>
         <label htmlFor="update-text" className="sr-only">
-          Write an update
+          Write a status
         </label>
         <textarea
           id="update-text"
@@ -365,7 +546,7 @@ function Updates() {
           disabled={!ownerId}
           value={text}
           onChange={(event) => setText(event.target.value)}
-          placeholder={ownerId ? "Write an update or add media…" : "Sign in to post updates"}
+          placeholder={ownerId ? "Share a thought…" : "Sign in to add a status"}
           rows={3}
           className="w-full resize-y rounded-xl border bg-card p-3"
         />
@@ -374,7 +555,7 @@ function Updates() {
           type="file"
           accept="image/*,video/mp4"
           className="sr-only"
-          aria-label="Choose update photo or video"
+          aria-label="Choose status photo or video"
           onChange={(event) => {
             void chooseMedia(event.target.files?.[0]);
             event.target.value = "";
@@ -417,7 +598,7 @@ function Updates() {
               variant="outline"
               disabled={!ownerId || busy}
               onClick={() => mediaInput.current?.click()}
-              aria-label="Add photo or video to update"
+              aria-label="Add photo or video to status"
             >
               <ImagePlus className="size-4" />
               Photo/video
@@ -439,13 +620,13 @@ function Updates() {
               disabled={!ownerId || busy || recordingVoice}
               className="rounded-full"
             >
-              {busy ? "Posting…" : "Post update"}
+              {busy ? "Sharing…" : "Share status"}
             </Button>
           </div>
         </div>
         {!ownerId && (
           <Link to="/welcome" className="text-sm font-medium text-primary underline">
-            Sign in to post an update
+            Sign in to add a status
           </Link>
         )}
         {error && (
@@ -454,46 +635,41 @@ function Updates() {
           </p>
         )}
       </form>
-      <ul className="divide-y py-2">
-        {live.map((update) => (
-          <li key={update.id}>
-            <button
-              type="button"
-              onClick={() => void openUpdate(update)}
-              className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted"
-            >
-              <span className="rounded-full p-0.5 ring-2 ring-primary">
-                <Avatar initials={update.initials} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-semibold">{update.author}</span>
-                <span className="block truncate text-sm text-muted-foreground">
-                  {update.mediaPath ? `${statusMediaLabel(update.mediaType)} · ` : ""}
-                  {update.text}
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  {Math.max(0, Math.floor((now - update.postedAt) / 3600e3))}h ago
-                </span>
-              </span>
-            </button>
-          </li>
-        ))}
-        {live.length === 0 && (
-          <li className="px-6 py-10 text-center text-sm text-muted-foreground">
-            No updates yet. Write a text, photo, voice, or video update above.
-          </li>
-        )}
-      </ul>
       {open && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={`Update from ${open.author}`}
-          className="fixed inset-0 z-50 flex flex-col bg-primary p-5 text-primary-foreground"
+          aria-label={`Status from ${open.author}`}
+          className="fixed inset-0 z-50 flex flex-col bg-slate-950 p-3 text-white sm:p-5"
         >
-          <div className="flex items-center justify-between">
-            <span className="font-semibold">{open.author}</span>
-            <div className="flex items-center gap-3">
+          <div className="space-y-3">
+            <div
+              className="flex gap-1"
+              aria-label={`Status ${openIndex + 1} of ${openStories?.length ?? 1}`}
+            >
+              {openStories?.map((story, index) => (
+                <span
+                  key={story.id}
+                  className={`h-1 flex-1 rounded-full ${index <= openIndex ? "bg-white" : "bg-white/35"}`}
+                />
+              ))}
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <Avatar
+                  initials={open.initials}
+                  {...(openAvatarUrl ? { src: openAvatarUrl } : {})}
+                />
+                <span className="min-w-0">
+                  <span className="block truncate font-semibold">{open.author}</span>
+                  <span className="block text-xs text-white/70">
+                    {new Date(open.postedAt).toLocaleTimeString([], {
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                </span>
+              </div>
               {ownerId && open.authorId === ownerId && (
                 <button
                   type="button"
@@ -503,7 +679,13 @@ function Updates() {
                     setError("");
                     try {
                       await deleteSharedUpdate(ownerId, open.id);
-                      setOpen(null);
+                      const remaining = openStories?.filter((story) => story.id !== open.id) ?? [];
+                      if (remaining.length) {
+                        setOpenStories(remaining);
+                        setOpenIndex(Math.min(openIndex, remaining.length - 1));
+                      } else {
+                        setOpenStories(null);
+                      }
                     } catch (reason) {
                       setError(
                         reason instanceof Error ? reason.message : "Could not delete this update.",
@@ -517,13 +699,19 @@ function Updates() {
                   {deleting ? "Deleting…" : "Delete"}
                 </button>
               )}
-              <button type="button" onClick={() => setOpen(null)} aria-label="Close update">
+              <button type="button" onClick={() => setOpenStories(null)} aria-label="Close status">
                 <X className="size-6" />
               </button>
             </div>
           </div>
-          <div className="m-auto flex max-h-[75dvh] w-full max-w-md flex-col items-center gap-5 overflow-y-auto">
+          <div className="relative m-auto flex max-h-[75dvh] w-full max-w-md flex-col items-center gap-5 overflow-y-auto">
+            {open.mediaPath && !openMediaUrl && (
+              <p role="status" className="text-sm text-white/70">
+                Loading status media…
+              </p>
+            )}
             {open.mediaPath &&
+              openMediaUrl &&
               (open.mediaType === "video/mp4" ? (
                 <video
                   src={openMediaUrl}
@@ -542,22 +730,41 @@ function Updates() {
               ) : (
                 <img
                   src={openMediaUrl}
-                  alt="Photo shared in this update"
+                  alt="Photo shared in this status"
                   className="max-h-[55dvh] max-w-full rounded-xl object-contain"
                 />
               ))}
             {open.text && (
-              <p className="text-center font-display text-3xl font-bold leading-snug">
+              <p className="rounded-2xl bg-primary px-6 py-10 text-center font-display text-3xl font-bold leading-snug shadow-xl">
                 {open.text}
               </p>
             )}
           </div>
+          <button
+            type="button"
+            aria-label="Previous status"
+            onClick={() => setOpenIndex((current) => Math.max(0, current - 1))}
+            className="absolute inset-y-24 left-0 z-10 flex w-1/4 items-center justify-start pl-2 sm:pl-5"
+          >
+            <ChevronLeft className="size-6 opacity-70" aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-label="Next status"
+            onClick={() => {
+              if (openStories && openIndex + 1 >= openStories.length) setOpenStories(null);
+              else setOpenIndex((current) => current + 1);
+            }}
+            className="absolute inset-y-24 right-0 z-10 flex w-1/4 items-center justify-end pr-2 sm:pr-5"
+          >
+            <ChevronRight className="size-6 opacity-70" aria-hidden />
+          </button>
           {error && (
             <p role="alert" className="rounded-lg bg-background/15 p-3 text-sm">
               {error}
             </p>
           )}
-          <p className="text-center text-sm opacity-80">Visible for 24 hours</p>
+          <p className="text-center text-sm opacity-80">Status · expires after 24 hours</p>
         </div>
       )}
     </AppShell>

@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -521,6 +521,116 @@ export const useMessages = (ownerId: string, chatId: string) => {
     () => EMPTY,
   );
 };
+
+export function useChatTyping(ownerId: string, chatId: string) {
+  const [typingUsers, setTypingUsers] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [active, setActive] = useState(false);
+  const [activity, setActivity] = useState(0);
+  const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeRef = useRef(false);
+  const subscribedRef = useRef(false);
+
+  const stopTyping = useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+    setActive(false);
+    if (subscribedRef.current) {
+      void channelRef.current
+        ?.untrack()
+        .then((result) => {
+          if (result !== "ok") setError("Typing indicators could not be stopped.");
+        })
+        .catch(() => setError("Typing indicators could not be stopped."));
+    }
+  }, []);
+
+  const notifyTyping = useCallback(() => {
+    setActive(true);
+    setActivity((current) => current + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!ownerId || !chatId) return;
+    let mounted = true;
+    setError(null);
+    const channel = supabase.channel(`chat-typing:${chatId}`, {
+      config: { private: true, presence: { key: ownerId } },
+    });
+    channelRef.current = channel;
+    channel.on("presence", { event: "sync" }, () => {
+      const users = Object.values(channel.presenceState<{ user_id: string; typing: boolean }>())
+        .flat()
+        .filter((presence) => presence.typing && presence.user_id !== ownerId)
+        .map((presence) => presence.user_id);
+      if (mounted) setTypingUsers([...new Set(users)]);
+    });
+    channel.subscribe((status, subscribeError) => {
+      if (!mounted) return;
+      if (status === "SUBSCRIBED") {
+        subscribedRef.current = true;
+        setError(null);
+        if (activeRef.current) {
+          void channel
+            .track({ user_id: ownerId, typing: true })
+            .then((result) => {
+              if (result !== "ok") setError("Typing indicators could not be sent.");
+            })
+            .catch(() => setError("Typing indicators could not be sent."));
+        }
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        subscribedRef.current = false;
+        setError(subscribeError?.message ?? "Typing indicators could not connect.");
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscribedRef.current = false;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = null;
+      channelRef.current = null;
+      setTypingUsers([]);
+      void supabase.removeChannel(channel);
+    };
+  }, [ownerId, chatId]);
+
+  useEffect(() => {
+    activeRef.current = active;
+    if (!active) return;
+    const channel = channelRef.current;
+    if (channel && subscribedRef.current) {
+      void channel
+        .track({ user_id: ownerId, typing: true })
+        .then((result) => {
+          if (result !== "ok") setError("Typing indicators could not be sent.");
+          else setError(null);
+        })
+        .catch(() => {
+          setError("Typing indicators could not be sent.");
+        });
+    }
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setActive(false);
+      if (subscribedRef.current) {
+        void channel
+          ?.untrack()
+          .then((result) => {
+            if (result !== "ok") setError("Typing indicators could not be stopped.");
+          })
+          .catch(() => setError("Typing indicators could not be stopped."));
+      }
+    }, 1200);
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, [active, activity, ownerId]);
+
+  return { isTyping: typingUsers.length > 0, error, notifyTyping, stopTyping };
+}
 
 export function useMessageSyncError(ownerId: string) {
   return useSyncExternalStore(

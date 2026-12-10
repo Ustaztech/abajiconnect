@@ -17,6 +17,7 @@ import {
   compressImage,
   retryPendingMessages,
   sendMessage,
+  useChatTyping,
   useMessageSyncError,
   useMessages,
 } from "@/lib/chat-store";
@@ -60,6 +61,7 @@ export const Route = createFileRoute("/_authenticated/chat/$id")({
 function ChatPage() {
   const { contact, ownerId } = Route.useLoaderData();
   const msgs = useMessages(ownerId, contact.id);
+  const typing = useChatTyping(ownerId, contact.id);
   const syncError = useMessageSyncError(ownerId);
   const workspace = useWorkspace(ownerId);
   const [text, setText] = useState("");
@@ -186,6 +188,11 @@ function ChatPage() {
             device.
           </p>
           <OfflineBanner />
+          {typing.isTyping && (
+            <p aria-live="polite" className="px-4 pb-2 text-xs text-muted-foreground">
+              Someone is typing…
+            </p>
+          )}
           {syncError && (
             <div
               role="status"
@@ -246,7 +253,12 @@ function ChatPage() {
             />
             <textarea
               value={text}
-              onChange={(event) => setText(event.target.value)}
+              onChange={(event) => {
+                const nextText = event.target.value;
+                setText(nextText);
+                if (nextText.trim()) typing.notifyTyping();
+                else typing.stopTyping();
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
@@ -275,6 +287,11 @@ function ChatPage() {
         {error && (
           <p role="alert" className="px-4 pb-3 text-sm text-destructive">
             {error}
+          </p>
+        )}
+        {typing.error && (
+          <p role="alert" className="px-4 pb-3 text-sm text-destructive">
+            {typing.error}
           </p>
         )}
       </div>

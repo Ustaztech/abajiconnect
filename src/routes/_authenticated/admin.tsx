@@ -26,6 +26,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Database, Tables } from "@/integrations/supabase/types";
 import { checkAdminAccess } from "@/lib/admin-access";
 import { ADMIN_EMAIL, isAllowedAdminEmail } from "@/lib/admin-email";
+import { sendAdminEmailTest } from "@/lib/admin-email-test";
 import { sendAdminPasswordReset } from "@/lib/admin-password-reset";
 import { sendModerationNotification } from "@/lib/moderation-notifications";
 
@@ -114,6 +115,7 @@ const EMPTY_ADMIN_DATA: AdminData = {
 };
 
 function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
+  const sendEmailTest = useServerFn(sendAdminEmailTest);
   const resetPassword = useServerFn(sendAdminPasswordReset);
   const [section, setSection] = useState<AdminSection>("overview");
   const [data, setData] = useState<AdminData>(EMPTY_ADMIN_DATA);
@@ -305,6 +307,12 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
     perform(`password:${userId}`, async () => {
       await resetPassword({ data: { userId } });
       setNotice(`Password reset email sent to ${email || "the account email address"}.`);
+    });
+
+  const sendTestEmail = () =>
+    perform("email-test", async () => {
+      const result = await sendEmailTest({ data: {} });
+      setNotice(`Test email sent to ${result.recipient}.`);
     });
 
   const deleteAnnouncement = (id: string) =>
@@ -882,6 +890,18 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
                 description="New accounts receive a blue-and-gold welcome email with a link back to Abaji Connect. Resend retries are idempotent and available during the first 24 hours after signup."
                 requirement="Set server-side RESEND_API_KEY, RESEND_FROM_EMAIL, and PUBLIC_APP_URL."
               />
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
+                <div>
+                  <p className="font-semibold">Test Resend delivery</p>
+                  <p className="text-sm text-muted-foreground">
+                    Sends a branded test message to {ADMIN_EMAIL}.
+                  </p>
+                </div>
+                <Button type="button" disabled={busy !== ""} onClick={() => void sendTestEmail()}>
+                  <Mail className="size-4" aria-hidden />
+                  {busy === "email-test" ? "Sending…" : "Send test email"}
+                </Button>
+              </div>
               <ConfigurationNotice
                 title="Admin announcements"
                 description="Bulk announcements remain disabled. Recipient opt-in and unsubscribe preferences are not implemented."

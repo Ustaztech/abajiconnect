@@ -98,6 +98,22 @@ export function createWelcomeEmail(appUrl: string) {
   };
 }
 
+export function createEmailTest(appUrl: string) {
+  const safeAppUrl = escapeHtml(appUrl);
+  return {
+    subject: "Abaji Connect email test",
+    text: `This is a test of Resend email delivery from your Abaji Connect admin panel.\n\nOpen Abaji Connect: ${appUrl}`,
+    html: `<div style="margin:0;padding:32px 12px;background:#f3f7fc;color:#17233b;font-family:Arial,Helvetica,sans-serif">
+  <div style="max-width:520px;margin:0 auto;padding:32px;border:1px solid #dfe7f2;border-radius:20px;background:#ffffff">
+    <p style="margin:0 0 8px;color:#244a86;font-size:13px;font-weight:bold;letter-spacing:1px">ABAJI CONNECT</p>
+    <h1 style="margin:0 0 16px;font-size:26px">Email delivery is working</h1>
+    <p style="margin:0 0 24px;color:#526078;line-height:1.6">This test confirms that Resend can deliver messages from your Abaji Connect server.</p>
+    <a href="${safeAppUrl}" style="display:inline-block;padding:13px 20px;border-radius:999px;background:#244a86;color:#ffffff;font-weight:bold;text-decoration:none">Open Abaji Connect</a>
+  </div>
+</div>`,
+  };
+}
+
 export async function sendResendEmail(message: ResendMessage, options: ResendOptions) {
   if (!options.apiKey.trim()) throw new Error("RESEND_API_KEY is not configured.");
   if (!options.from.trim()) throw new Error("RESEND_FROM_EMAIL is not configured.");

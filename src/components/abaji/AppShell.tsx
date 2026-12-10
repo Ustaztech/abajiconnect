@@ -24,7 +24,7 @@ import {
 
 const NAV = [
   { to: "/chats", label: "Chats", icon: MessageCircle },
-  { to: "/updates", label: "Updates", icon: CircleDot },
+  { to: "/updates", label: "Status", icon: CircleDot },
   { to: "/market", label: "Market", icon: Store },
   { to: "/directory", label: "Directory", icon: BookUser },
   { to: "/profile", label: "Profile", icon: UserRound },
