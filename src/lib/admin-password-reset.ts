@@ -1,11 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { assertAllowedAdminEmail } from "@/lib/admin-email";
 
 export const sendAdminPasswordReset = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator(z.object({ userId: z.string().uuid() }))
   .handler(async ({ data, context }) => {
+    assertAllowedAdminEmail(context.claims["email"]);
     const { data: isAdmin, error: roleError } = await context.supabase.rpc("has_role", {
       _user_id: context.userId,
       _role: "admin",

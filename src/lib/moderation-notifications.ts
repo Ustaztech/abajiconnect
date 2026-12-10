@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { assertAllowedAdminEmail } from "@/lib/admin-email";
 import { createModerationEmail, sendResendEmail } from "@/lib/resend-email";
 
 const NotificationInput = z.object({
@@ -13,6 +14,7 @@ export const sendModerationNotification = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator(NotificationInput)
   .handler(async ({ data, context }) => {
+    assertAllowedAdminEmail(context.claims["email"]);
     const { data: isAdmin, error: roleError } = await context.supabase.rpc("has_role", {
       _user_id: context.userId,
       _role: "admin",

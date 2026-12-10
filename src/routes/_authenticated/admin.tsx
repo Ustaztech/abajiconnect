@@ -25,6 +25,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { supabase } from "@/integrations/supabase/client";
 import type { Database, Tables } from "@/integrations/supabase/types";
 import { checkAdminAccess } from "@/lib/admin-access";
+import { ADMIN_EMAIL, isAllowedAdminEmail } from "@/lib/admin-email";
 import { sendAdminPasswordReset } from "@/lib/admin-password-reset";
 import { sendModerationNotification } from "@/lib/moderation-notifications";
 
@@ -84,7 +85,7 @@ function AdminPanel() {
     return (
       <AccessNotice
         title="Admin access denied"
-        description="This account does not have an admin or moderator role. No admin data was loaded."
+        description={`Only ${ADMIN_EMAIL} can access the admin panel. No admin data was loaded.`}
       />
     );
   }
@@ -120,9 +121,7 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [roleSelections, setRoleSelections] = useState<
-    Record<string, "admin" | "moderator" | "poster">
-  >({});
+  const [roleSelections, setRoleSelections] = useState<Record<string, "poster">>({});
   const [contactName, setContactName] = useState("");
   const [contactPhone, setContactPhone] = useState("");
   const [contactNote, setContactNote] = useState("");
@@ -282,7 +281,7 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
       if (actionError) throw actionError;
     });
 
-  const assignRole = (userId: string, newRole: "admin" | "moderator" | "poster") =>
+  const assignRole = (userId: string, newRole: "poster") =>
     perform(`role:${userId}:${newRole}`, async () => {
       const { error: actionError } = await supabase
         .from("user_roles")
@@ -513,7 +512,8 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
             >
               <p className="text-sm text-muted-foreground">
                 User contact details are available to administrators only. Assign an approved poster
-                role to ward leaders or community groups before they publish public notices.
+                role to ward leaders or community groups before they publish public notices. Only{" "}
+                {ADMIN_EMAIL} can hold administrator access.
               </p>
               <ul className="space-y-3">
                 {data.users.map((user) => {
@@ -549,7 +549,15 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
                                   <button
                                     type="button"
                                     aria-label={`Remove ${assignedRole} role from ${user.name || user.email || "user"}`}
-                                    disabled={busy !== ""}
+                                    disabled={
+                                      busy !== "" ||
+                                      (assignedRole === "admin" && isAllowedAdminEmail(user.email))
+                                    }
+                                    title={
+                                      assignedRole === "admin" && isAllowedAdminEmail(user.email)
+                                        ? "The configured administrator role cannot be removed here."
+                                        : undefined
+                                    }
                                     onClick={() =>
                                       void removeRole({
                                         user_id: user.id,
@@ -572,11 +580,7 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
                               value={selectedRole}
                               onChange={(event) => {
                                 const value = event.target.value;
-                                if (
-                                  value === "admin" ||
-                                  value === "moderator" ||
-                                  value === "poster"
-                                ) {
+                                if (value === "poster") {
                                   setRoleSelections((current) => ({
                                     ...current,
                                     [user.id]: value,
@@ -587,8 +591,6 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
                               className="min-w-0 flex-1 rounded-lg border bg-card px-3 py-2"
                             >
                               <option value="">Choose role to assign</option>
-                              <option value="admin">Admin</option>
-                              <option value="moderator">Moderator</option>
                               <option value="poster">Approved poster</option>
                             </select>
                             <Button
@@ -599,7 +601,7 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
                               }}
                             >
                               <Plus className="size-4" aria-hidden />
-                              Promote
+                              Assign role
                             </Button>
                             <Button
                               type="button"

@@ -19,8 +19,6 @@ services:
         sync: false
       - key: SUPABASE_PUBLISHABLE_KEY
         sync: false
-      - key: ADMIN_USER_IDS
-        sync: false
       - key: PUBLIC_APP_URL
         value: https://abaji-connect.onrender.com
       - key: RESEND_API_KEY

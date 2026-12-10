@@ -1,9 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { parseAdminUserIds } from "@/lib/admin-user-ids";
+import { ADMIN_EMAIL, isAllowedAdminEmail } from "@/lib/admin-email";
 
-export type AdminRole = "admin" | "moderator";
+export type AdminRole = "admin";
 export type AdminAccess =
   | { state: "authorized"; role: AdminRole }
   | { state: "denied" }
@@ -51,28 +51,19 @@ async function hasRole(userId: string, role: AdminRole): Promise<boolean | undef
 export const checkAdminAccess = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<AdminAccess> => {
-    const adminUserIds = parseAdminUserIds(process.env["ADMIN_USER_IDS"]);
-    if (adminUserIds.has(context.userId.toLowerCase())) {
-      return { state: "authorized", role: "admin" };
-    }
+    if (!isAllowedAdminEmail(context.claims["email"])) return { state: "denied" };
 
     const admin = await hasRole(context.userId, "admin");
     if (admin === undefined) {
       return {
         state: "unconfigured",
-        message:
-          "Admin access is disabled. Configure server-side ADMIN_USER_IDS or provide user_roles and has_role(_user_id, _role). No admin data was loaded.",
+        message: `Admin access is not configured. Apply the admin email migration and grant ${ADMIN_EMAIL} the admin role. No admin data was loaded.`,
       };
     }
     if (admin) return { state: "authorized", role: "admin" };
 
-    const moderator = await hasRole(context.userId, "moderator");
-    if (moderator === undefined) {
-      return {
-        state: "unconfigured",
-        message:
-          "Admin access is disabled. Configure server-side ADMIN_USER_IDS or provide user_roles and has_role(_user_id, _role). No admin data was loaded.",
-      };
-    }
-    return moderator ? { state: "authorized", role: "moderator" } : { state: "denied" };
+    return {
+      state: "unconfigured",
+      message: `Add an admin role for ${ADMIN_EMAIL} in public.user_roles. No admin data was loaded.`,
+    };
   });
