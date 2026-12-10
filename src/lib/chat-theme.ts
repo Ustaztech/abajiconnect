@@ -1,6 +1,6 @@
 export const CHAT_THEMES = [
   { id: "default", label: "Abaji", swatch: "bg-chat" },
-  { id: "forest", label: "Forest", swatch: "bg-emerald-200" },
+  { id: "forest", label: "Abaji blue", swatch: "bg-blue-200" },
   { id: "ocean", label: "Ocean", swatch: "bg-sky-200" },
   { id: "sunset", label: "Sunset", swatch: "bg-amber-200" },
   { id: "midnight", label: "Midnight", swatch: "bg-slate-800" },

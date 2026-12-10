@@ -10,6 +10,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { useAdminManagementAccess } from "@/lib/admin-visibility";
 import { useOnline } from "@/lib/use-online";
 import { Button } from "@/components/ui/button";
 import {
@@ -45,9 +46,11 @@ export function OfflineBanner() {
 }
 
 function NavigationLinks({ mobile = false }: { mobile?: boolean }) {
+  const canManageAdminPanel = useAdminManagementAccess();
+  const visibleNav = NAV.filter(({ to }) => to !== "/admin" || canManageAdminPanel);
   return (
     <ul className="space-y-1">
-      {NAV.map(({ to, label, icon: Icon }) => {
+      {visibleNav.map(({ to, label, icon: Icon }) => {
         const link = (
           <Link
             to={to}
@@ -151,8 +154,8 @@ export function AppShell({
     <div className="mx-auto flex min-h-dvh max-w-screen-xl bg-background md:border-x">
       <DesktopSidebar />
       <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col bg-background md:min-w-0 md:flex-1">
-        <header className="sticky top-0 z-20 bg-header text-header-foreground">
-          <div className="flex h-14 items-center gap-2 px-3 sm:px-4">
+        <header className="sticky top-0 z-20 border-b border-white/10 bg-header text-header-foreground shadow-sm">
+          <div className="flex h-16 items-center gap-2 px-3 sm:px-5">
             <div className="md:hidden">
               <MobileNavigationButton />
             </div>
@@ -163,7 +166,28 @@ export function AppShell({
           </div>
           <OfflineBanner />
         </header>
-        <main className="flex-1">{children}</main>
+        <main className="flex-1 pb-20 md:pb-0">{children}</main>
+        <nav
+          aria-label="Bottom navigation"
+          className="fixed inset-x-0 bottom-0 z-30 mx-auto max-w-screen-xl border-t border-border/80 bg-card/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-20px_rgba(20,40,80,0.5)] backdrop-blur md:hidden"
+        >
+          <ul className="mx-auto grid max-w-2xl grid-cols-5">
+            {NAV.filter(({ to }) => to !== "/admin").map(({ to, label, icon: Icon }) => (
+              <li key={to}>
+                <Link
+                  to={to}
+                  activeOptions={{ exact: to === "/chats" }}
+                  className="group flex min-h-16 flex-col items-center justify-center gap-1 px-1 text-[11px] font-medium text-muted-foreground transition-colors data-[status=active]:text-primary"
+                >
+                  <span className="grid size-8 place-items-center rounded-full transition-colors group-data-[status=active]:bg-primary/10">
+                    <Icon className="size-[18px]" aria-hidden />
+                  </span>
+                  {label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
       </div>
     </div>
   );

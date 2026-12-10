@@ -38,6 +38,22 @@ export interface Message {
   senderId?: string | undefined;
 }
 
+export function mapUnreadCounts(
+  rows: { chat_id: string; unread_count: number }[],
+): Record<string, number> {
+  return rows.reduce<Record<string, number>>((counts, row) => {
+    counts[row.chat_id] = row.unread_count;
+    return counts;
+  }, {});
+}
+
+export async function loadUnreadCounts(ownerId: string): Promise<Record<string, number>> {
+  if (!ownerId) return {};
+  const { data, error } = await supabase.rpc("get_unread_message_counts");
+  if (error) throw error;
+  return mapUnreadCounts(data);
+}
+
 const KEY_PREFIX = "abaji.messages.v2:";
 const MEDIA_BUCKET = "community-media";
 type State = Record<string, Message[]>;

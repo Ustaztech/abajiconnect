@@ -18,6 +18,7 @@ import {
 import { uploadAvatar } from "@/lib/avatar-upload";
 import { supabase } from "@/integrations/supabase/client";
 import { compressImage } from "@/lib/chat-store";
+import { useAdminManagementAccess } from "@/lib/admin-visibility";
 
 export const Route = createFileRoute("/_authenticated/profile")({
   loader: ({ context }) => context.queryClient.ensureQueryData(accountOptions),
@@ -36,6 +37,7 @@ export const Route = createFileRoute("/_authenticated/profile")({
 
 function Profile() {
   const { data: account } = useSuspenseQuery(accountOptions);
+  const canManageAdminPanel = useAdminManagementAccess();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const uploadAvatarImage = useServerFn(uploadAvatar);
@@ -313,12 +315,14 @@ function Profile() {
         <Button size="lg" disabled={busy || uploading} className="w-full rounded-full">
           {busy ? "Please wait…" : saved ? "Saved ✓" : "Save profile"}
         </Button>
-        <Button asChild variant="outline" size="lg" className="w-full rounded-full">
-          <Link to="/admin">
-            <Shield />
-            Admin panel
-          </Link>
-        </Button>
+        {canManageAdminPanel && (
+          <Button asChild variant="outline" size="lg" className="w-full rounded-full">
+            <Link to="/admin">
+              <Shield />
+              Admin panel
+            </Link>
+          </Button>
+        )}
         <Button
           type="button"
           variant="outline"

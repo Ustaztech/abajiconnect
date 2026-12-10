@@ -1,7 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
-import { createModerationEmail, sendResendEmail } from "@/lib/resend-email";
+import { createModerationEmail, createWelcomeEmail, sendResendEmail } from "@/lib/resend-email";
 
-describe("Resend moderation email", () => {
+describe("Resend emails", () => {
+  it("creates a branded welcome email with an escaped app link", () => {
+    const message = createWelcomeEmail(
+      "https://abaji-connect.onrender.com/?source=welcome&campaign=signup",
+    );
+
+    expect(message.subject).toBe("Welcome to Abaji Connect");
+    expect(message.text).toContain("Your community is closer.");
+    expect(message.html).toContain("Abaji Connect");
+    expect(message.html).toContain(
+      'href="https://abaji-connect.onrender.com/?source=welcome&amp;campaign=signup"',
+    );
+  });
+
   it("escapes listing names before adding them to the HTML email", () => {
     const message = createModerationEmail({
       decision: "approved",
@@ -26,11 +39,17 @@ describe("Resend moderation email", () => {
         text: "Approved",
         html: "<p>Approved</p>",
       },
-      { apiKey: "test-key", from: "Abaji Connect <no-reply@example.com>", fetcher },
+      {
+        apiKey: "test-key",
+        from: "Abaji Connect <no-reply@example.com>",
+        idempotencyKey: "welcome-user/user-1",
+        fetcher,
+      },
     );
 
     const [, options] = fetcher.mock.calls[0] ?? [];
     expect(options?.headers).toMatchObject({ Authorization: "Bearer test-key" });
+    expect(options?.headers).toMatchObject({ "Idempotency-Key": "welcome-user/user-1" });
     expect(JSON.parse(String(options?.body))).toMatchObject({
       to: ["owner@example.com"],
       from: "Abaji Connect <no-reply@example.com>",

@@ -282,6 +282,10 @@ export type Database = {
         Args: { _user_id: string; _role: string };
         Returns: boolean;
       };
+      get_unread_message_counts: {
+        Args: Record<PropertyKey, never>;
+        Returns: { chat_id: string; unread_count: number }[];
+      };
       admin_get_user_email: {
         Args: { _user_id: string };
         Returns: string;

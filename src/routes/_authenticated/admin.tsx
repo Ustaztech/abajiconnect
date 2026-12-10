@@ -878,6 +878,11 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
                 requirement="Set server-side RESEND_API_KEY and RESEND_FROM_EMAIL to an address verified in Resend."
               />
               <ConfigurationNotice
+                title="Branded welcome email"
+                description="New accounts receive a blue-and-gold welcome email with a link back to Abaji Connect. Resend retries are idempotent and available during the first 24 hours after signup."
+                requirement="Set server-side RESEND_API_KEY, RESEND_FROM_EMAIL, and PUBLIC_APP_URL."
+              />
+              <ConfigurationNotice
                 title="Admin announcements"
                 description="Bulk announcements remain disabled. Recipient opt-in and unsubscribe preferences are not implemented."
                 requirement="Do not send bulk announcements until consent and unsubscribe handling are available."
