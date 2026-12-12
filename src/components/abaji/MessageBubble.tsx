@@ -1,7 +1,33 @@
-import { AlertCircle, Check, CheckCheck, Clock, Play, Pause, ShoppingBag } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  CheckCheck,
+  Clock,
+  Copy,
+  Ellipsis,
+  Pause,
+  Pencil,
+  Play,
+  Reply as ReplyIcon,
+  SmilePlus,
+  ShoppingBag,
+  Trash2,
+} from "lucide-react";
 import { useRef, useState } from "react";
-import type { Message, MsgStatus } from "@/lib/chat-store";
+import {
+  MESSAGE_REACTION_OPTIONS,
+  type Message,
+  type MessageReaction,
+  type MessageReactionEmoji,
+  type MsgStatus,
+} from "@/lib/chat-store";
 import { naira } from "@/lib/abaji-data";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Waveform } from "./VoiceRecorder";
 
 const STATUS: Record<MsgStatus, { icon: typeof Check; label: string; cls: string }> = {
@@ -13,18 +39,141 @@ const STATUS: Record<MsgStatus, { icon: typeof Check; label: string; cls: string
   read: { icon: CheckCheck, label: "Read", cls: "text-primary" },
 };
 
-export function MessageBubble({ m }: { m: Message }) {
+export function MessageBubble({
+  m,
+  onReply,
+  onCopy,
+  onEdit,
+  onDelete,
+  reactions = [],
+  currentUserId,
+  onReact,
+  reacting = false,
+}: {
+  m: Message;
+  onReply?: (message: Message) => void;
+  onCopy?: (message: Message) => void;
+  onEdit?: (message: Message) => void;
+  onDelete?: (message: Message) => void;
+  reactions?: MessageReaction[];
+  currentUserId?: string;
+  onReact?: (message: Message, emoji: MessageReactionEmoji) => void;
+  reacting?: boolean;
+}) {
   const S = STATUS[m.status];
   const time = new Date(m.at).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit" });
+  const groupedReactions = MESSAGE_REACTION_OPTIONS.flatMap(({ emoji, label }) => {
+    const users = reactions.filter((reaction) => reaction.emoji === emoji);
+    return users.length ? [{ emoji, label, users }] : [];
+  });
   return (
     <div className={`flex ${m.mine ? "justify-end" : "justify-start"}`}>
       <div
         className={`max-w-[80%] rounded-2xl px-3 py-2 shadow-xs ${m.mine ? "rounded-br-sm bg-bubble-out text-bubble-out-foreground" : "rounded-bl-sm bg-bubble-in text-bubble-in-foreground"}`}
       >
+        {m.body.replyTo && (
+          <div className="mb-2 rounded-lg border-l-2 border-primary bg-background/30 px-2 py-1 text-xs">
+            <p className="font-semibold text-primary">{m.body.replyTo.senderLabel}</p>
+            <p className="line-clamp-2 break-words opacity-80">{m.body.replyTo.preview}</p>
+          </div>
+        )}
         <Body m={m} />
+        {groupedReactions.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {groupedReactions.map(({ emoji, label, users }) => {
+              const selected = users.some((reaction) => reaction.userId === currentUserId);
+              return (
+                <button
+                  key={emoji}
+                  type="button"
+                  aria-label={`${label}, ${users.length} reaction${users.length === 1 ? "" : "s"}`}
+                  aria-pressed={selected}
+                  disabled={!onReact || reacting}
+                  onClick={() => onReact?.(m, emoji)}
+                  className={`rounded-full border px-2 py-0.5 text-xs disabled:cursor-default ${selected ? "border-primary bg-primary/10" : "border-border bg-background/50"}`}
+                >
+                  {emoji} {users.length}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="mt-1 flex items-center justify-end gap-1 text-[11px] opacity-70">
+          {m.edited && <span className="mr-1 italic">edited</span>}
           <time>{time}</time>
           {m.mine && <S.icon className={`size-3.5 ${S.cls}`} aria-label={S.label} />}
+          {onCopy && m.body.type === "text" && (
+            <button
+              type="button"
+              onClick={() => onCopy(m)}
+              aria-label="Copy message"
+              className="ml-1 grid size-6 place-items-center rounded-full hover:bg-background/40 focus-visible:outline-2 focus-visible:outline-offset-1"
+            >
+              <Copy className="size-3.5" aria-hidden />
+            </button>
+          )}
+          {onReply && (
+            <button
+              type="button"
+              onClick={() => onReply(m)}
+              aria-label={m.mine ? "Reply to your message" : "Reply to message"}
+              className="ml-1 grid size-6 place-items-center rounded-full hover:bg-background/40 focus-visible:outline-2 focus-visible:outline-offset-1"
+            >
+              <ReplyIcon className="size-3.5" aria-hidden />
+            </button>
+          )}
+          {onReact && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="React to message"
+                  disabled={reacting}
+                  className="ml-1 grid size-6 place-items-center rounded-full hover:bg-background/40 focus-visible:outline-2 focus-visible:outline-offset-1 disabled:opacity-50"
+                >
+                  <SmilePlus className="size-3.5" aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align={m.mine ? "end" : "start"}>
+                {MESSAGE_REACTION_OPTIONS.map(({ emoji, label }) => (
+                  <DropdownMenuItem key={emoji} onSelect={() => onReact(m, emoji)}>
+                    <span aria-hidden>{emoji}</span>
+                    {label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          {(onEdit || onDelete) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="More message actions"
+                  className="ml-1 grid size-6 place-items-center rounded-full hover:bg-background/40 focus-visible:outline-2 focus-visible:outline-offset-1"
+                >
+                  <Ellipsis className="size-4" aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {onEdit && (
+                  <DropdownMenuItem onSelect={() => onEdit(m)}>
+                    <Pencil aria-hidden />
+                    Edit
+                  </DropdownMenuItem>
+                )}
+                {onDelete && (
+                  <DropdownMenuItem
+                    onSelect={() => onDelete(m)}
+                    className="text-destructive focus:text-destructive"
+                  >
+                    <Trash2 aria-hidden />
+                    Delete
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       </div>
     </div>

@@ -59,6 +59,7 @@ export type Database = {
           kind: "direct" | "group" | "channel";
           title: string;
           ward: string;
+          description: string;
           created_by: string;
           created_at: string;
         },
@@ -67,6 +68,7 @@ export type Database = {
           kind: "direct" | "group" | "channel";
           title?: string;
           ward?: string;
+          description?: string;
           created_by: string;
           created_at?: string;
         }
@@ -97,6 +99,7 @@ export type Database = {
           body: Json;
           media_path: string | null;
           created_at: string;
+          edited_at: string | null;
         },
         {
           id?: string;
@@ -106,6 +109,23 @@ export type Database = {
           kind: "text" | "voice" | "image" | "document" | "product";
           body: Json;
           media_path?: string | null;
+          created_at?: string;
+          edited_at?: string | null;
+        }
+      >;
+      message_reactions: DatabaseTable<
+        {
+          chat_id: string;
+          client_id: string;
+          user_id: string;
+          emoji: string;
+          created_at: string;
+        },
+        {
+          chat_id: string;
+          client_id: string;
+          user_id: string;
+          emoji: string;
           created_at?: string;
         }
       >;
@@ -286,6 +306,14 @@ export type Database = {
         Args: Record<PropertyKey, never>;
         Returns: { chat_id: string; unread_count: number }[];
       };
+      edit_own_text_message: {
+        Args: { _client_id: string; _text: string };
+        Returns: boolean;
+      };
+      delete_own_text_message: {
+        Args: { _client_id: string };
+        Returns: boolean;
+      };
       admin_get_user_email: {
         Args: { _user_id: string };
         Returns: string;
@@ -346,6 +374,24 @@ export type Database = {
       is_chat_creator: {
         Args: { _chat_id: string };
         Returns: boolean;
+      };
+      manage_chat_member: {
+        Args: {
+          _action: string;
+          _chat_id: string;
+          _role?: string | null;
+          _target_user_id: string;
+        };
+        Returns: undefined;
+      };
+      update_chat_profile: {
+        Args: {
+          _chat_id: string;
+          _description: string;
+          _title: string;
+          _ward: string;
+        };
+        Returns: undefined;
       };
     };
     Enums: { [_ in never]: never };

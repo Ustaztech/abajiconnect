@@ -3,7 +3,14 @@ import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 
 export type MsgStatus = "saved" | "pending" | "failed" | "sent" | "delivered" | "read";
-export type MsgBody =
+export type MessageReply = {
+  [key: string]: string;
+  messageId: string;
+  senderId: string;
+  senderLabel: string;
+  preview: string;
+};
+export type MsgBody = (
   | { type: "text"; text: string }
   | {
       type: "voice";
@@ -27,7 +34,24 @@ export type MsgBody =
       price: number;
       unit: string;
       qty: number;
-    };
+    }
+) & { replyTo?: MessageReply | undefined };
+const MESSAGE_REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"] as const;
+const MessageReactionEmojiSchema = z.enum(MESSAGE_REACTION_EMOJIS);
+export const MESSAGE_REACTION_OPTIONS = [
+  { emoji: MESSAGE_REACTION_EMOJIS[0], label: "Like" },
+  { emoji: MESSAGE_REACTION_EMOJIS[1], label: "Love" },
+  { emoji: MESSAGE_REACTION_EMOJIS[2], label: "Laugh" },
+  { emoji: MESSAGE_REACTION_EMOJIS[3], label: "Wow" },
+  { emoji: MESSAGE_REACTION_EMOJIS[4], label: "Sad" },
+  { emoji: MESSAGE_REACTION_EMOJIS[5], label: "Thanks" },
+] as const;
+export type MessageReactionEmoji = (typeof MESSAGE_REACTION_EMOJIS)[number];
+export interface MessageReaction {
+  clientId: string;
+  userId: string;
+  emoji: MessageReactionEmoji;
+}
 export interface Message {
   id: string;
   chatId: string;
@@ -36,6 +60,7 @@ export interface Message {
   status: MsgStatus;
   body: MsgBody;
   senderId?: string | undefined;
+  edited?: boolean | undefined;
 }
 
 export function mapUnreadCounts(
@@ -57,38 +82,46 @@ export async function loadUnreadCounts(ownerId: string): Promise<Record<string, 
 const KEY_PREFIX = "abaji.messages.v2:";
 const MEDIA_BUCKET = "community-media";
 type State = Record<string, Message[]>;
+const MessageReplySchema = z.object({
+  messageId: z.string().uuid(),
+  senderId: z.string().uuid(),
+  senderLabel: z.string().max(80),
+  preview: z.string().max(200),
+});
 const MessageSchema = z.object({
   id: z.string().uuid(),
   chatId: z.string(),
   mine: z.boolean(),
   at: z.number(),
   status: z.enum(["saved", "pending", "failed", "sent", "delivered", "read"]),
-  body: z.discriminatedUnion("type", [
-    z.object({ type: z.literal("text"), text: z.string() }),
-    z.object({
-      type: z.literal("voice"),
-      durationSec: z.number(),
-      peaks: z.array(z.number()),
-      url: z.string().optional(),
-      path: z.string().optional(),
-    }),
-    z.object({
-      type: z.literal("image"),
-      dataUrl: z.string().optional(),
-      url: z.string().optional(),
-      caption: z.string().optional(),
-      path: z.string().optional(),
-    }),
-    z.object({
-      type: z.literal("product"),
-      businessId: z.string().uuid(),
-      itemId: z.string().uuid(),
-      name: z.string(),
-      price: z.number(),
-      unit: z.string(),
-      qty: z.number(),
-    }),
-  ]),
+  body: z
+    .discriminatedUnion("type", [
+      z.object({ type: z.literal("text"), text: z.string() }),
+      z.object({
+        type: z.literal("voice"),
+        durationSec: z.number(),
+        peaks: z.array(z.number()),
+        url: z.string().optional(),
+        path: z.string().optional(),
+      }),
+      z.object({
+        type: z.literal("image"),
+        dataUrl: z.string().optional(),
+        url: z.string().optional(),
+        caption: z.string().optional(),
+        path: z.string().optional(),
+      }),
+      z.object({
+        type: z.literal("product"),
+        businessId: z.string().uuid(),
+        itemId: z.string().uuid(),
+        name: z.string(),
+        price: z.number(),
+        unit: z.string(),
+        qty: z.number(),
+      }),
+    ])
+    .and(z.object({ replyTo: MessageReplySchema.optional() })),
 });
 const StateSchema = z.record(z.string(), z.array(MessageSchema));
 const states = new Map<string, State>();
@@ -171,6 +204,7 @@ function mapRemoteMessage(
     created_at: string;
     body: unknown;
     media_path?: string | null;
+    edited_at?: string | null;
   },
   ownerId: string,
 ): Message {
@@ -188,6 +222,7 @@ function mapRemoteMessage(
     at: new Date(row.created_at).getTime(),
     status: row.sender_id === ownerId ? "sent" : "saved",
     body: parsedBody,
+    ...(row.edited_at ? { edited: true } : {}),
   };
 }
 
@@ -274,7 +309,7 @@ async function prepareRemoteMessage(ownerId: string, chatId: string, message: Me
 async function loadSharedMessages(ownerId: string, chatId: string) {
   const { data: rows, error } = await supabase
     .from("messages")
-    .select("id,client_id,chat_id,sender_id,created_at,body,media_path")
+    .select("id,client_id,chat_id,sender_id,created_at,body,media_path,edited_at")
     .eq("chat_id", chatId)
     .order("created_at", { ascending: false })
     .limit(500);
@@ -333,7 +368,7 @@ export async function refreshMessageSummaries(ownerId: string, chatIds: string[]
   if (!chatIds.length) return;
   const { data: rows, error } = await supabase
     .from("messages")
-    .select("id,client_id,chat_id,sender_id,created_at,body,media_path")
+    .select("id,client_id,chat_id,sender_id,created_at,body,media_path,edited_at")
     .in("chat_id", chatIds)
     .order("created_at", { ascending: false })
     .limit(2000);
@@ -462,6 +497,174 @@ export function sendMessage(ownerId: string, chatId: string, body: MsgBody) {
   commit(ownerId, { ...state, [chatId]: [...(state[chatId] ?? []), msg] });
   void flushOutbox(ownerId, chatId);
   return msg;
+}
+
+export async function editOwnTextMessage(
+  ownerId: string,
+  chatId: string,
+  messageId: string,
+  text: string,
+) {
+  const updatedText = text.trim();
+  if (!updatedText) throw new Error("A message cannot be empty.");
+  if (updatedText.length > 4000) throw new Error("Messages can contain at most 4,000 characters.");
+  if (typeof navigator === "undefined" || !navigator.onLine) {
+    throw new Error("Connect to the internet to edit a sent message.");
+  }
+
+  const { data, error } = await supabase.rpc("edit_own_text_message", {
+    _client_id: messageId,
+    _text: updatedText,
+  });
+  if (error) throw error;
+  if (data !== true) throw new Error("The message was not edited.");
+
+  const state = readState(ownerId);
+  const messages = state[chatId] ?? EMPTY;
+  const existing = messages.find((message) => message.id === messageId);
+  if (!existing || existing.body.type !== "text") {
+    throw new Error("The edited message could not be refreshed on this device.");
+  }
+  commit(ownerId, {
+    ...state,
+    [chatId]: messages.map((message) =>
+      message.id === messageId
+        ? { ...message, body: { ...message.body, text: updatedText }, edited: true }
+        : message,
+    ),
+  });
+}
+
+export async function deleteOwnTextMessage(ownerId: string, chatId: string, messageId: string) {
+  if (typeof navigator === "undefined" || !navigator.onLine) {
+    throw new Error("Connect to the internet to delete a sent message.");
+  }
+
+  const { data, error } = await supabase.rpc("delete_own_text_message", {
+    _client_id: messageId,
+  });
+  if (error) throw error;
+  if (data !== true) throw new Error("The message was not deleted.");
+
+  const state = readState(ownerId);
+  const messages = state[chatId] ?? EMPTY;
+  commit(ownerId, { ...state, [chatId]: messages.filter((message) => message.id !== messageId) });
+}
+
+export function createMessageReply(
+  message: Message,
+  currentUserId: string,
+  contactName: string,
+): MessageReply {
+  return {
+    messageId: message.id,
+    senderId: message.senderId ?? currentUserId,
+    senderLabel: message.mine ? "You" : contactName,
+    preview: previewOf(message.body).slice(0, 200),
+  };
+}
+
+export async function toggleMessageReaction(
+  ownerId: string,
+  chatId: string,
+  clientId: string,
+  emoji: MessageReactionEmoji,
+  currentEmoji: MessageReactionEmoji | null,
+) {
+  if (!ownerId) throw new Error("Please sign in to react to messages.");
+  if (currentEmoji === emoji) {
+    const { error } = await supabase
+      .from("message_reactions")
+      .delete()
+      .eq("chat_id", chatId)
+      .eq("client_id", clientId)
+      .eq("user_id", ownerId);
+    if (error) throw error;
+    return;
+  }
+  const { error } = await supabase
+    .from("message_reactions")
+    .upsert(
+      { chat_id: chatId, client_id: clientId, user_id: ownerId, emoji },
+      { onConflict: "client_id,user_id" },
+    );
+  if (error) throw error;
+}
+
+export function useMessageReactions(ownerId: string, chatId: string) {
+  const [reactions, setReactions] = useState<MessageReaction[]>([]);
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision((value) => value + 1), []);
+
+  useEffect(() => {
+    let active = true;
+    if (!ownerId || !chatId) {
+      setReactions([]);
+      setError("");
+      return () => {
+        active = false;
+      };
+    }
+
+    void (async () => {
+      try {
+        const { data, error: loadError } = await supabase
+          .from("message_reactions")
+          .select("client_id,user_id,emoji")
+          .eq("chat_id", chatId);
+        if (!active) return;
+        if (loadError) throw loadError;
+        const parsedReactions = data.map((reaction) => {
+          const emoji = MessageReactionEmojiSchema.safeParse(reaction.emoji);
+          if (!emoji.success) throw new Error("A reaction has an unsupported emoji.");
+          return {
+            clientId: reaction.client_id,
+            userId: reaction.user_id,
+            emoji: emoji.data,
+          };
+        });
+        setReactions(parsedReactions);
+        setError("");
+      } catch (reason) {
+        if (active) {
+          setError(reason instanceof Error ? reason.message : "Could not load message reactions.");
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [ownerId, chatId, revision]);
+
+  useEffect(() => {
+    if (!ownerId || !chatId) return;
+    let active = true;
+    const channel = supabase
+      .channel(`message-reactions:${chatId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "message_reactions",
+          filter: `chat_id=eq.${chatId}`,
+        },
+        refresh,
+      )
+      .subscribe((status, subscribeError) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          setError(subscribeError?.message ?? "Message reactions could not connect.");
+        }
+      });
+    return () => {
+      active = false;
+      void supabase.removeChannel(channel);
+    };
+  }, [ownerId, chatId, refresh]);
+
+  return { reactions, error, refresh };
 }
 
 export const useMessages = (ownerId: string, chatId: string) => {

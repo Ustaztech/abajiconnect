@@ -1,10 +1,59 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WARDS } from "@/lib/abaji-data";
-const { insertStatus, selectStatus, singleStatus, upsertMessage, uploadMedia } = vi.hoisted(() => {
+const {
+  deleteMessageAction,
+  editMessageAction,
+  insertStatus,
+  insertMember,
+  lookupUserAction,
+  manageChatMemberAction,
+  chatMemberListAction,
+  chatMaybeSingle,
+  chatSelect,
+  memberSelect,
+  reactionDelete,
+  reactionDeleteFilters,
+  reactionUpsert,
+  selectStatus,
+  singleStatus,
+  updateChatProfileAction,
+  upsertMessage,
+  uploadMedia,
+} = vi.hoisted(() => {
   const singleStatus = vi.fn();
   const selectStatus = vi.fn(() => ({ single: singleStatus }));
+  const reactionDeleteFilters = vi.fn();
+  const reactionDelete = vi.fn(() => {
+    let filterCount = 0;
+    const query: { eq: (column: string, value: string) => unknown } = {
+      eq: (column, value) => {
+        reactionDeleteFilters(column, value);
+        filterCount += 1;
+        return filterCount === 3 ? Promise.resolve({ error: null }) : query;
+      },
+    };
+    return query;
+  });
+  const chatMemberListAction = vi.fn();
+  const chatMaybeSingle = vi.fn();
+  const chatEq = vi.fn(() => ({ maybeSingle: chatMaybeSingle }));
+  const chatSelect = vi.fn(() => ({ eq: chatEq }));
+  const memberSelect = vi.fn(() => ({ eq: chatMemberListAction }));
   return {
     insertStatus: vi.fn((_row: Record<string, unknown>) => ({ select: selectStatus })),
+    insertMember: vi.fn(() => Promise.resolve({ error: null })),
+    lookupUserAction: vi.fn(),
+    chatMemberListAction,
+    chatMaybeSingle,
+    chatSelect,
+    memberSelect,
+    reactionDelete,
+    reactionDeleteFilters,
+    reactionUpsert: vi.fn(() => Promise.resolve({ error: null })),
+    editMessageAction: vi.fn(),
+    deleteMessageAction: vi.fn(),
+    manageChatMemberAction: vi.fn(),
+    updateChatProfileAction: vi.fn(),
     selectStatus,
     singleStatus,
     upsertMessage: vi.fn(),
@@ -13,9 +62,26 @@ const { insertStatus, selectStatus, singleStatus, upsertMessage, uploadMedia } =
 });
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
-    from: vi.fn((table: string) =>
-      table === "status_updates" ? { insert: insertStatus } : { upsert: upsertMessage },
+    rpc: vi.fn((name: string, args: Record<string, unknown>) =>
+      name === "edit_own_text_message"
+        ? editMessageAction(args)
+        : name === "delete_own_text_message"
+          ? deleteMessageAction(args)
+          : name === "manage_chat_member"
+            ? manageChatMemberAction(args)
+            : name === "lookup_user_by_email"
+              ? lookupUserAction(args)
+              : name === "update_chat_profile"
+                ? updateChatProfileAction(args)
+                : Promise.resolve({ data: [], error: null }),
     ),
+    from: vi.fn((table: string) => {
+      if (table === "status_updates") return { insert: insertStatus };
+      if (table === "message_reactions") return { delete: reactionDelete, upsert: reactionUpsert };
+      if (table === "chat_members") return { insert: insertMember, select: memberSelect };
+      if (table === "chats") return { select: chatSelect };
+      return { upsert: upsertMessage };
+    }),
     storage: {
       from: vi.fn(() => ({ upload: uploadMedia })),
     },
@@ -28,8 +94,18 @@ import {
   createSharedUpdate,
   createUpdate,
   getWorkspace,
+  inviteSharedChatMember,
+  manageSharedChatMember,
+  updateSharedChatProfile,
 } from "@/lib/community-store";
-import { getAllMessages, sendMessage } from "@/lib/chat-store";
+import {
+  createMessageReply,
+  deleteOwnTextMessage,
+  editOwnTextMessage,
+  getAllMessages,
+  sendMessage,
+  toggleMessageReaction,
+} from "@/lib/chat-store";
 
 beforeEach(() => {
   localStorage.clear();
@@ -39,6 +115,75 @@ beforeEach(() => {
 });
 
 describe("local workspace", () => {
+  it("uses the validated member-management RPC for group actions", async () => {
+    const chatId = crypto.randomUUID();
+    const targetUserId = crypto.randomUUID();
+    manageChatMemberAction.mockResolvedValue({ data: null, error: null });
+
+    await manageSharedChatMember(chatId, targetUserId, "set_role", "admin");
+
+    expect(manageChatMemberAction).toHaveBeenCalledWith({
+      _chat_id: chatId,
+      _target_user_id: targetUserId,
+      _action: "set_role",
+      _role: "admin",
+    });
+  });
+
+  it("saves group profile details through the server-authorized RPC", async () => {
+    const ownerId = crypto.randomUUID();
+    const chatId = crypto.randomUUID();
+    const updatedChat = {
+      id: chatId,
+      kind: "group" as const,
+      title: "Neighbourhood",
+      description: "Local updates",
+      ward: WARDS[1],
+      created_by: ownerId,
+      created_at: new Date().toISOString(),
+    };
+    updateChatProfileAction.mockResolvedValue({ data: null, error: null });
+    chatMaybeSingle.mockResolvedValue({ data: updatedChat, error: null });
+    chatMemberListAction.mockResolvedValue({
+      data: [{ user_id: ownerId }],
+      error: null,
+    });
+
+    await expect(
+      updateSharedChatProfile(ownerId, chatId, {
+        title: " Neighbourhood ",
+        ward: WARDS[1],
+        description: " Local updates ",
+      }),
+    ).resolves.toMatchObject({
+      name: "Neighbourhood",
+      description: "Local updates",
+      ward: WARDS[1],
+    });
+
+    expect(updateChatProfileAction).toHaveBeenCalledWith({
+      _chat_id: chatId,
+      _title: "Neighbourhood",
+      _ward: WARDS[1],
+      _description: "Local updates",
+    });
+  });
+
+  it("invites an existing account by normalized email as a regular member", async () => {
+    const chatId = crypto.randomUUID();
+    const invitee = { id: crypto.randomUUID(), name: "Amina", ward: WARDS[0] };
+    lookupUserAction.mockResolvedValue({ data: [invitee], error: null });
+
+    await expect(inviteSharedChatMember(chatId, "  AMINA@example.com ")).resolves.toEqual(invitee);
+
+    expect(lookupUserAction).toHaveBeenCalledWith({ _email: "amina@example.com" });
+    expect(insertMember).toHaveBeenCalledWith({
+      chat_id: chatId,
+      user_id: invitee.id,
+      role: "member",
+    });
+  });
+
   it("starts empty and keeps records isolated by account", () => {
     const firstAccount = crypto.randomUUID();
     const secondAccount = crypto.randomUUID();
@@ -165,6 +310,138 @@ describe("local messages", () => {
     expect(getAllMessages(firstAccount)[chatId]).toEqual([message]);
     expect(localStorage.getItem(`abaji.messages.v2:${firstAccount}`)).not.toBeNull();
     expect(getAllMessages(secondAccount)).toEqual({});
+  });
+
+  it("persists reply references with queued messages and syncs them to Supabase", async () => {
+    const ownerId = crypto.randomUUID();
+    const senderId = crypto.randomUUID();
+    const chatId = crypto.randomUUID();
+    const messageId = crypto.randomUUID();
+    const quotedMessage = {
+      id: messageId,
+      chatId,
+      mine: false,
+      senderId,
+      at: Date.now(),
+      status: "saved" as const,
+      body: { type: "text" as const, text: "Can you help me?" },
+    };
+    const replyTo = createMessageReply(quotedMessage, ownerId, "Amina");
+
+    expect(replyTo).toEqual({
+      messageId,
+      senderId,
+      senderLabel: "Amina",
+      preview: "Can you help me?",
+    });
+
+    upsertMessage.mockResolvedValue({ error: null });
+    const reply = sendMessage(ownerId, chatId, {
+      type: "text",
+      text: "Yes, I can.",
+      replyTo,
+    });
+
+    expect(getAllMessages(ownerId)[chatId]?.[0]?.body.replyTo).toEqual(replyTo);
+    await vi.waitFor(() =>
+      expect(upsertMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          client_id: reply.id,
+          body: { type: "text", text: "Yes, I can.", replyTo },
+        }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("adds a reaction with its chat and message identifiers", async () => {
+    const ownerId = crypto.randomUUID();
+    const chatId = crypto.randomUUID();
+    const messageId = crypto.randomUUID();
+
+    await toggleMessageReaction(ownerId, chatId, messageId, "👍", null);
+
+    expect(reactionUpsert).toHaveBeenCalledWith(
+      { chat_id: chatId, client_id: messageId, user_id: ownerId, emoji: "👍" },
+      { onConflict: "client_id,user_id" },
+    );
+  });
+
+  it("removes the current user's reaction from the selected chat message", async () => {
+    const ownerId = crypto.randomUUID();
+    const chatId = crypto.randomUUID();
+    const messageId = crypto.randomUUID();
+
+    await toggleMessageReaction(ownerId, chatId, messageId, "👍", "👍");
+
+    expect(reactionDeleteFilters.mock.calls).toEqual([
+      ["chat_id", chatId],
+      ["client_id", messageId],
+      ["user_id", ownerId],
+    ]);
+  });
+
+  it("edits sent text messages while preserving reply metadata", async () => {
+    const ownerId = crypto.randomUUID();
+    const chatId = crypto.randomUUID();
+    const replyTo = {
+      messageId: crypto.randomUUID(),
+      senderId: crypto.randomUUID(),
+      senderLabel: "Amina",
+      preview: "Can you help me?",
+    };
+    upsertMessage.mockResolvedValue({ error: null });
+    editMessageAction.mockResolvedValue({ data: true, error: null });
+    const message = sendMessage(ownerId, chatId, {
+      type: "text",
+      text: "Old text",
+      replyTo,
+    });
+    await vi.waitFor(() => expect(getAllMessages(ownerId)[chatId]?.[0]?.status).toBe("sent"));
+
+    await editOwnTextMessage(ownerId, chatId, message.id, "  Updated text  ");
+
+    expect(editMessageAction).toHaveBeenCalledWith({
+      _client_id: message.id,
+      _text: "Updated text",
+    });
+    expect(getAllMessages(ownerId)[chatId]?.[0]).toMatchObject({
+      body: { type: "text", text: "Updated text", replyTo },
+      edited: true,
+    });
+  });
+
+  it("deletes only after the server confirms the own-message action", async () => {
+    const ownerId = crypto.randomUUID();
+    const chatId = crypto.randomUUID();
+    upsertMessage.mockResolvedValue({ error: null });
+    deleteMessageAction.mockResolvedValue({ data: true, error: null });
+    const message = sendMessage(ownerId, chatId, { type: "text", text: "Remove this" });
+    await vi.waitFor(() => expect(getAllMessages(ownerId)[chatId]?.[0]?.status).toBe("sent"));
+
+    await deleteOwnTextMessage(ownerId, chatId, message.id);
+
+    expect(deleteMessageAction).toHaveBeenCalledWith({ _client_id: message.id });
+    expect(getAllMessages(ownerId)[chatId]).toEqual([]);
+  });
+
+  it("keeps a sent message locally if the server rejects deletion", async () => {
+    const ownerId = crypto.randomUUID();
+    const chatId = crypto.randomUUID();
+    upsertMessage.mockResolvedValue({ error: null });
+    deleteMessageAction.mockResolvedValue({
+      data: null,
+      error: new Error("This message cannot be deleted."),
+    });
+    const message = sendMessage(ownerId, chatId, { type: "text", text: "Keep this" });
+    await vi.waitFor(() => expect(getAllMessages(ownerId)[chatId]?.[0]?.status).toBe("sent"));
+
+    await expect(deleteOwnTextMessage(ownerId, chatId, message.id)).rejects.toThrow(
+      "This message cannot be deleted.",
+    );
+    expect(getAllMessages(ownerId)[chatId]).toContainEqual(
+      expect.objectContaining({ id: message.id }),
+    );
   });
 
   it("flushes queued messages when the browser reconnects", async () => {

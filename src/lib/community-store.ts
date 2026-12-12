@@ -38,6 +38,7 @@ const ContactSchema = z.object({
   initials: z.string(),
   ward: WardSchema,
   kind: z.enum(["person", "group", "channel", "business"]),
+  description: z.string().max(500).optional(),
   email: z.string().email().optional(),
   members: z.number().int().nonnegative().optional(),
 });
@@ -315,6 +316,7 @@ async function refreshSharedWorkspace(ownerId: string | null) {
           initials: initialsFor(name),
           ward: toWard(peer?.ward || chat.ward),
           kind: chat.kind === "direct" ? "person" : chat.kind,
+          ...(chat.description ? { description: chat.description } : {}),
           ...(local?.email ? { email: local.email } : {}),
           members: members.length,
         };
@@ -591,6 +593,7 @@ export async function getSharedChat(ownerId: string, chatId: string) {
         kind: sharedKind,
         title: cached.name,
         ward: cached.ward,
+        description: cached.description ?? "",
         created_by: ownerId,
       })
       .select("*")
@@ -645,6 +648,7 @@ export async function getSharedChat(ownerId: string, chatId: string) {
     initials: initialsFor(name),
     ward: toWard(peer?.ward || chat.ward),
     kind: chat.kind === "direct" ? "person" : chat.kind,
+    ...(chat.description ? { description: chat.description } : {}),
     members: members.length,
   };
   const workspace = readWorkspace(ownerId);
@@ -781,6 +785,112 @@ export async function createSharedChat(
   rememberSharedId(ownerId, "chats", contact.id);
   commit(ownerId, { ...workspace, chats: mergeById(workspace.chats, [contact]) });
   return contact;
+}
+
+export type SharedChatMemberRole = "owner" | "admin" | "member";
+export type SharedChatMemberAction = "leave" | "remove" | "set_role" | "transfer_ownership";
+export type SharedChatMemberRoleUpdate = "admin" | "member";
+
+export interface SharedChatMember {
+  userId: string;
+  name: string;
+  ward: string;
+  role: SharedChatMemberRole;
+}
+
+export async function getSharedChatMembers(ownerId: string, chatId: string) {
+  if (!ownerId) throw new Error("Please sign in to view group members.");
+  const { data: memberRows, error: memberError } = await supabase
+    .from("chat_members")
+    .select("user_id,role")
+    .eq("chat_id", chatId);
+  if (memberError) throw memberError;
+
+  const userIds = memberRows.map((member) => member.user_id);
+  const { data: profiles, error: profilesError } = userIds.length
+    ? await supabase.from("profiles").select("id,name,ward").in("id", userIds)
+    : { data: [], error: null };
+  if (profilesError) throw profilesError;
+  const profileById = new Map(profiles.map((profile) => [profile.id, profile]));
+
+  return memberRows.map((member) => {
+    const profile = profileById.get(member.user_id);
+    return {
+      userId: member.user_id,
+      name: profile?.name || "Community member",
+      ward: profile?.ward || "",
+      role: member.role,
+    };
+  });
+}
+
+export async function manageSharedChatMember(
+  chatId: string,
+  targetUserId: string,
+  action: SharedChatMemberAction,
+  role?: SharedChatMemberRoleUpdate,
+) {
+  const { error } = await supabase.rpc("manage_chat_member", {
+    _chat_id: chatId,
+    _target_user_id: targetUserId,
+    _action: action,
+    _role: role ?? null,
+  });
+  if (error) throw error;
+}
+
+export async function updateSharedChatProfile(
+  ownerId: string,
+  chatId: string,
+  input: { title: string; ward: Ward; description: string },
+) {
+  const title = input.title.trim();
+  const description = input.description.trim();
+  if (!title || title.length > 80) {
+    throw new Error("Enter a group name between 1 and 80 characters.");
+  }
+  if (description.length > 500) {
+    throw new Error("Group description must be 500 characters or fewer.");
+  }
+  if (!WardSchema.safeParse(input.ward).success) {
+    throw new Error("Choose a valid ward.");
+  }
+
+  const { error } = await supabase.rpc("update_chat_profile", {
+    _chat_id: chatId,
+    _title: title,
+    _ward: input.ward,
+    _description: description,
+  });
+  if (error) throw error;
+  const updatedChat = await getSharedChat(ownerId, chatId);
+  if (!updatedChat) throw new Error("The updated group profile could not be loaded.");
+  return updatedChat;
+}
+
+export async function inviteSharedChatMember(chatId: string, email: string) {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!z.string().email().safeParse(normalizedEmail).success) {
+    throw new Error("Enter a valid email address.");
+  }
+
+  const { data: matches, error: lookupError } = await supabase.rpc("lookup_user_by_email", {
+    _email: normalizedEmail,
+  });
+  if (lookupError) throw lookupError;
+  const invitee = matches[0];
+  if (!invitee) throw new Error("No Abaji Connect account uses that email address.");
+
+  const { error: inviteError } = await supabase.from("chat_members").insert({
+    chat_id: chatId,
+    user_id: invitee.id,
+    role: "member",
+  });
+  if (inviteError?.code === "23505") {
+    throw new Error("That person is already a member of this group or channel.");
+  }
+  if (inviteError) throw inviteError;
+  return invitee;
 }
 
 export function createBusiness(

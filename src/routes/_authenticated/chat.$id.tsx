@@ -1,6 +1,18 @@
-import { createFileRoute, Link, notFound } from "@tanstack/react-router";
-import { ArrowLeft, ImagePlus, Palette, SendHorizontal, Store } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { createFileRoute, Link, notFound, useNavigate } from "@tanstack/react-router";
+import {
+  ArrowLeft,
+  ImagePlus,
+  Info,
+  LogOut,
+  Palette,
+  SendHorizontal,
+  Shield,
+  Store,
+  UserMinus,
+  UsersRound,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Avatar,
   DesktopSidebar,
@@ -10,16 +22,51 @@ import {
 import { MessageBubble } from "@/components/abaji/MessageBubble";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { VoiceRecorder } from "@/components/abaji/VoiceRecorder";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
-import { getSharedChat, useWorkspace } from "@/lib/community-store";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  getSharedChat,
+  getSharedChatMembers,
+  inviteSharedChatMember,
+  manageSharedChatMember,
+  updateSharedChatProfile,
+  useWorkspace,
+  type SharedChatMember,
+  type SharedChatMemberAction,
+} from "@/lib/community-store";
+import { WARDS, type Ward } from "@/lib/abaji-data";
 import { CHAT_THEMES, getChatTheme, saveChatTheme, type ChatTheme } from "@/lib/chat-theme";
 import {
   compressImage,
+  createMessageReply,
+  deleteOwnTextMessage,
+  editOwnTextMessage,
+  toggleMessageReaction,
   retryPendingMessages,
   sendMessage,
   useChatTyping,
   useMessageSyncError,
+  useMessageReactions,
   useMessages,
+  type Message,
+  type MessageReactionEmoji,
+  type MessageReply,
 } from "@/lib/chat-store";
 
 export const Route = createFileRoute("/_authenticated/chat/$id")({
@@ -60,16 +107,57 @@ export const Route = createFileRoute("/_authenticated/chat/$id")({
 
 function ChatPage() {
   const { contact, ownerId } = Route.useLoaderData();
+  const navigate = useNavigate();
   const msgs = useMessages(ownerId, contact.id);
+  const reactionState = useMessageReactions(ownerId, contact.id);
   const typing = useChatTyping(ownerId, contact.id);
   const syncError = useMessageSyncError(ownerId);
   const workspace = useWorkspace(ownerId);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
+  const [replyTo, setReplyTo] = useState<MessageReply | null>(null);
+  const [messageNotice, setMessageNotice] = useState("");
+  const [editingMessage, setEditingMessage] = useState<Message | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Message | null>(null);
+  const [messageActionBusy, setMessageActionBusy] = useState(false);
+  const [reactingMessageId, setReactingMessageId] = useState<string | null>(null);
   const [theme, setTheme] = useState<ChatTheme>(() => getChatTheme(ownerId, contact.id));
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [members, setMembers] = useState<SharedChatMember[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [membersError, setMembersError] = useState("");
+  const [membersNotice, setMembersNotice] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [membersRevision, setMembersRevision] = useState(0);
+  const [memberActionBusy, setMemberActionBusy] = useState(false);
+  const [pendingMemberAction, setPendingMemberAction] = useState<{
+    action: SharedChatMemberAction;
+    userId: string;
+    name: string;
+  } | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileTitle, setProfileTitle] = useState(contact.name);
+  const [profileDescription, setProfileDescription] = useState(contact.description ?? "");
+  const [profileWard, setProfileWard] = useState<Ward>(contact.ward);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileError, setProfileError] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const business = workspace.businesses.find((entry) => entry.contactId === contact.id);
+  const displayContact = workspace.chats.find((chat) => chat.id === contact.id) ?? contact;
+  const currentMember = members.find((member) => member.userId === ownerId);
+  const isGroupChat = contact.kind === "group" || contact.kind === "channel";
+  const hasCurrentChat = workspace.chats.some((chat) => chat.id === contact.id);
+  const reactions = reactionState.reactions;
+  const reactionsByMessage = useMemo(() => {
+    const grouped = new Map<string, typeof reactions>();
+    for (const reaction of reactions) {
+      const current = grouped.get(reaction.clientId) ?? [];
+      grouped.set(reaction.clientId, [...current, reaction]);
+    }
+    return grouped;
+  }, [reactions]);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [msgs.length]);
@@ -77,6 +165,95 @@ function ChatPage() {
   useEffect(() => {
     setTheme(getChatTheme(ownerId, contact.id));
   }, [ownerId, contact.id]);
+
+  useEffect(() => {
+    if (isGroupChat && !hasCurrentChat) void navigate({ to: "/chats" });
+  }, [hasCurrentChat, isGroupChat, navigate]);
+
+  useEffect(() => {
+    if ((!membersOpen && !profileOpen) || !isGroupChat) return;
+    let active = true;
+    setMembersLoading(true);
+    setMembersError("");
+    void getSharedChatMembers(ownerId, contact.id)
+      .then((result) => {
+        if (active) setMembers(result);
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setMembersError(
+            reason instanceof Error ? reason.message : "Could not load group members.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setMembersLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [membersOpen, profileOpen, membersRevision, ownerId, contact.id, isGroupChat]);
+
+  const performMemberAction = async (
+    action: SharedChatMemberAction,
+    userId: string,
+    role?: "admin" | "member",
+  ) => {
+    setMemberActionBusy(true);
+    setMembersError("");
+    setMembersNotice("");
+    try {
+      await manageSharedChatMember(contact.id, userId, action, role);
+      setPendingMemberAction(null);
+      if (action === "leave") {
+        setMembersOpen(false);
+        void navigate({ to: "/chats" });
+        return;
+      }
+      setMembersRevision((value) => value + 1);
+    } catch (reason) {
+      setMembersError(
+        reason instanceof Error ? reason.message : "Could not update group membership.",
+      );
+    } finally {
+      setMemberActionBusy(false);
+    }
+  };
+
+  const saveGroupProfile = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setProfileBusy(true);
+    setProfileError("");
+    try {
+      await updateSharedChatProfile(ownerId, contact.id, {
+        title: profileTitle,
+        ward: profileWard,
+        description: profileDescription,
+      });
+      setProfileOpen(false);
+    } catch (reason) {
+      setProfileError(reason instanceof Error ? reason.message : "Could not update group details.");
+    } finally {
+      setProfileBusy(false);
+    }
+  };
+
+  const inviteMember = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setMemberActionBusy(true);
+    setMembersError("");
+    setMembersNotice("");
+    try {
+      const invitee = await inviteSharedChatMember(contact.id, inviteEmail);
+      setInviteEmail("");
+      setMembersNotice(`${invitee.name} was added to this ${contact.kind}.`);
+      setMembersRevision((value) => value + 1);
+    } catch (reason) {
+      setMembersError(reason instanceof Error ? reason.message : "Could not invite this member.");
+    } finally {
+      setMemberActionBusy(false);
+    }
+  };
 
   const chooseTheme = (nextTheme: ChatTheme) => {
     try {
@@ -91,15 +268,102 @@ function ChatPage() {
   const saveMessage = (body: Parameters<typeof sendMessage>[2]) => {
     setError("");
     try {
-      sendMessage(ownerId, contact.id, body);
+      sendMessage(ownerId, contact.id, {
+        ...body,
+        ...(replyTo ? { replyTo } : {}),
+      });
+      setReplyTo(null);
       return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save your message.");
       return false;
     }
   };
+  const replyToMessage = (message: Message) => {
+    setEditingMessage(null);
+    setText("");
+    setReplyTo(createMessageReply(message, ownerId, contact.name));
+  };
+  const beginEditMessage = (message: Message) => {
+    if (message.body.type !== "text") return;
+    setError("");
+    setReplyTo(null);
+    setEditingMessage(message);
+    setText(message.body.text);
+    composer.current?.focus();
+  };
+  const saveEditedMessage = async (message: Message, updatedText: string) => {
+    setError("");
+    setMessageNotice("");
+    setMessageActionBusy(true);
+    try {
+      await editOwnTextMessage(ownerId, contact.id, message.id, updatedText);
+      setText("");
+      setEditingMessage(null);
+      setMessageNotice("Message edited.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not edit this message.");
+    } finally {
+      setMessageActionBusy(false);
+    }
+  };
+  const confirmDeleteMessage = async (message: Message) => {
+    setError("");
+    setMessageNotice("");
+    setMessageActionBusy(true);
+    try {
+      await deleteOwnTextMessage(ownerId, contact.id, message.id);
+      if (editingMessage?.id === message.id) {
+        setEditingMessage(null);
+        setText("");
+      }
+      setMessageNotice("Message deleted.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not delete this message.");
+    } finally {
+      setMessageActionBusy(false);
+    }
+  };
+  const reactToMessage = async (message: Message, emoji: MessageReactionEmoji) => {
+    if (reactingMessageId) return;
+    const currentEmoji =
+      reactionState.reactions.find(
+        (reaction) => reaction.clientId === message.id && reaction.userId === ownerId,
+      )?.emoji ?? null;
+    setReactingMessageId(message.id);
+    setError("");
+    try {
+      await toggleMessageReaction(ownerId, contact.id, message.id, emoji, currentEmoji);
+      reactionState.refresh();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not update this reaction.");
+    } finally {
+      setReactingMessageId(null);
+    }
+  };
+  const copyMessage = async (message: Message) => {
+    if (message.body.type !== "text") return;
+    setError("");
+    setMessageNotice("");
+    try {
+      if (!navigator.clipboard) throw new Error("Clipboard access is unavailable in this browser.");
+      await navigator.clipboard.writeText(message.body.text);
+      setMessageNotice("Message copied.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not copy this message.");
+    }
+  };
   const send = () => {
+    if (messageActionBusy) return;
     const value = text.trim();
+    if (editingMessage) {
+      if (!value) {
+        setError("A message cannot be empty.");
+        return;
+      }
+      void saveEditedMessage(editingMessage, value.slice(0, 4000));
+      return;
+    }
     if (!value) return;
     if (saveMessage({ type: "text", text: value.slice(0, 4000) })) setText("");
   };
@@ -136,13 +400,39 @@ function ChatPage() {
             <Link to="/chats" aria-label="Back to chats" className="rounded-full p-2">
               <ArrowLeft className="size-5" />
             </Link>
-            <Avatar initials={contact.initials} />
+            <Avatar initials={displayContact.initials} />
             <div className="min-w-0 flex-1">
-              <p className="truncate font-semibold">{contact.name}</p>
+              <p className="truncate font-semibold">{displayContact.name}</p>
               <p className="text-xs opacity-80">
-                {contact.kind} · {contact.ward}
+                {contact.kind} · {displayContact.ward}
               </p>
             </div>
+            {isGroupChat && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Group information"
+                  onClick={() => {
+                    setProfileTitle(displayContact.name);
+                    setProfileDescription(displayContact.description ?? "");
+                    setProfileWard(displayContact.ward);
+                    setProfileError("");
+                    setProfileOpen(true);
+                  }}
+                  className="rounded-full p-2 hover:bg-white/10"
+                >
+                  <Info className="size-5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Manage group members"
+                  onClick={() => setMembersOpen(true)}
+                  className="rounded-full p-2 hover:bg-white/10"
+                >
+                  <UsersRound className="size-5" />
+                </button>
+              </>
+            )}
             {business && (
               <Link
                 to="/market/$id"
@@ -220,9 +510,33 @@ function ChatPage() {
               Nothing here yet. Send a message to start the conversation.
             </p>
           )}
-          {msgs.map((message) => (
-            <MessageBubble key={message.id} m={message} />
-          ))}
+          {msgs.map((message) => {
+            const isOwnText = message.mine && message.body.type === "text";
+            const canEdit =
+              isOwnText &&
+              message.status !== "pending" &&
+              message.status !== "failed" &&
+              Date.now() >= message.at &&
+              Date.now() - message.at <= 15 * 60 * 1000;
+            const canDelete =
+              isOwnText && message.status !== "pending" && message.status !== "failed";
+            return (
+              <MessageBubble
+                key={message.id}
+                m={message}
+                onReply={replyToMessage}
+                onCopy={(item) => void copyMessage(item)}
+                reactions={reactionsByMessage.get(message.id) ?? []}
+                currentUserId={ownerId}
+                reacting={reactingMessageId === message.id}
+                {...(message.status !== "pending" && message.status !== "failed"
+                  ? { onReact: reactToMessage }
+                  : {})}
+                {...(canEdit ? { onEdit: beginEditMessage } : {})}
+                {...(canDelete ? { onDelete: setDeleteTarget } : {})}
+              />
+            );
+          })}
           <div ref={end} />
         </div>
         <form
@@ -230,63 +544,118 @@ function ChatPage() {
             event.preventDefault();
             send();
           }}
-          className="flex items-end gap-2 p-2"
+          className="space-y-2 p-2"
         >
-          <div className="flex flex-1 items-end gap-1 rounded-3xl bg-card px-2 py-1">
-            <button
-              type="button"
-              onClick={() => file.current?.click()}
-              aria-label="Share photo"
-              className="p-2 text-muted-foreground"
-            >
-              <ImagePlus className="size-5" />
-            </button>
-            <input
-              ref={file}
-              type="file"
-              accept="image/*"
-              hidden
-              onChange={(event) => {
-                void onFile(event.target.files?.[0]);
-                event.target.value = "";
-              }}
-            />
-            <textarea
-              value={text}
-              onChange={(event) => {
-                const nextText = event.target.value;
-                setText(nextText);
-                if (nextText.trim()) typing.notifyTyping();
-                else typing.stopTyping();
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey) {
-                  event.preventDefault();
-                  send();
-                }
-              }}
-              rows={1}
-              maxLength={4000}
-              placeholder="Message"
-              aria-label="Message"
-              className="max-h-32 flex-1 resize-none bg-transparent py-2.5 outline-hidden"
-            />
-          </div>
-          {text.trim() ? (
-            <button
-              type="submit"
-              aria-label="Save message"
-              className="grid size-12 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
-            >
-              <SendHorizontal className="size-5" />
-            </button>
-          ) : (
-            <VoiceRecorder onDone={(recording) => saveMessage({ type: "voice", ...recording })} />
+          {editingMessage && (
+            <div className="flex items-center gap-3 rounded-xl border-l-4 border-accent bg-card px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-accent-foreground">Editing message</p>
+                <p className="truncate text-sm text-muted-foreground">
+                  {editingMessage.body.type === "text" ? editingMessage.body.text : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingMessage(null);
+                  setText("");
+                  setError("");
+                }}
+                aria-label="Cancel edit"
+                className="rounded-full p-1 hover:bg-muted"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
           )}
+          {replyTo && !editingMessage && (
+            <div className="flex items-center gap-3 rounded-xl border-l-4 border-primary bg-card px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-primary">
+                  Replying to {replyTo.senderLabel}
+                </p>
+                <p className="truncate text-sm text-muted-foreground">{replyTo.preview}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReplyTo(null)}
+                aria-label="Cancel reply"
+                className="rounded-full p-1 hover:bg-muted"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+          )}
+          <div className="flex items-end gap-2">
+            <div className="flex min-w-0 flex-1 items-end gap-1 rounded-3xl bg-card px-2 py-1">
+              <button
+                type="button"
+                onClick={() => file.current?.click()}
+                aria-label="Share photo"
+                disabled={Boolean(editingMessage)}
+                className="p-2 text-muted-foreground disabled:opacity-40"
+              >
+                <ImagePlus className="size-5" />
+              </button>
+              <input
+                ref={file}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(event) => {
+                  void onFile(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+              />
+              <textarea
+                ref={composer}
+                value={text}
+                onChange={(event) => {
+                  const nextText = event.target.value;
+                  setText(nextText);
+                  if (nextText.trim()) typing.notifyTyping();
+                  else typing.stopTyping();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    send();
+                  }
+                }}
+                rows={1}
+                maxLength={4000}
+                placeholder={editingMessage ? "Edit message" : "Message"}
+                aria-label="Message"
+                className="max-h-32 flex-1 resize-none bg-transparent py-2.5 outline-hidden"
+              />
+            </div>
+            {text.trim() || editingMessage ? (
+              <button
+                type="submit"
+                aria-label={editingMessage ? "Save edited message" : "Send message"}
+                disabled={messageActionBusy || !text.trim()}
+                className="grid size-12 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
+              >
+                <SendHorizontal className="size-5" />
+              </button>
+            ) : (
+              <VoiceRecorder onDone={(recording) => saveMessage({ type: "voice", ...recording })} />
+            )}
+          </div>
         </form>
         {error && (
           <p role="alert" className="px-4 pb-3 text-sm text-destructive">
             {error}
+          </p>
+        )}
+        {messageNotice && (
+          <p role="status" className="px-4 pb-3 text-sm text-muted-foreground">
+            {messageNotice}
+          </p>
+        )}
+        {reactionState.error && (
+          <p role="alert" className="px-4 pb-3 text-sm text-destructive">
+            {reactionState.error}
           </p>
         )}
         {typing.error && (
@@ -294,6 +663,342 @@ function ChatPage() {
             {typing.error}
           </p>
         )}
+        <AlertDialog
+          open={Boolean(deleteTarget)}
+          onOpenChange={(open) => {
+            if (!open && !messageActionBusy) setDeleteTarget(null);
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete this message?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This removes the text message for everyone in this chat. This action cannot be
+                undone.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={messageActionBusy}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={messageActionBusy}
+                onClick={() => {
+                  if (deleteTarget) void confirmDeleteMessage(deleteTarget);
+                }}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              >
+                {messageActionBusy ? "Deleting…" : "Delete message"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+        <Dialog
+          open={membersOpen}
+          onOpenChange={(open) => {
+            if (!memberActionBusy) setMembersOpen(open);
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>
+                {contact.kind === "channel" ? "Channel members" : "Group members"}
+              </DialogTitle>
+              <DialogDescription>
+                Owners and admins can manage access. Changes are checked by the server.
+              </DialogDescription>
+            </DialogHeader>
+            {membersError && (
+              <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+                {membersError}
+              </p>
+            )}
+            {membersNotice && (
+              <p role="status" className="rounded-lg bg-primary/10 p-3 text-sm">
+                {membersNotice}
+              </p>
+            )}
+            {(currentMember?.role === "owner" || currentMember?.role === "admin") && (
+              <form onSubmit={(event) => void inviteMember(event)} className="flex gap-2">
+                <label className="sr-only" htmlFor="group-member-email">
+                  Member email
+                </label>
+                <input
+                  id="group-member-email"
+                  type="email"
+                  required
+                  value={inviteEmail}
+                  onChange={(event) => setInviteEmail(event.target.value)}
+                  placeholder="Invite by account email"
+                  disabled={memberActionBusy}
+                  className="min-w-0 flex-1 rounded-lg border bg-background px-3 py-2 text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={memberActionBusy || !inviteEmail.trim()}
+                  className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
+                >
+                  {memberActionBusy ? "Working…" : "Invite"}
+                </button>
+              </form>
+            )}
+            {membersLoading ? (
+              <p role="status" className="py-4 text-sm text-muted-foreground">
+                Loading members…
+              </p>
+            ) : (
+              <div className="max-h-72 space-y-2 overflow-y-auto">
+                {members.map((member) => {
+                  const canRemove =
+                    member.userId !== ownerId &&
+                    member.role !== "owner" &&
+                    (currentMember?.role === "owner" ||
+                      (currentMember?.role === "admin" && member.role === "member"));
+                  const initials = member.name
+                    .split(/\s+/)
+                    .slice(0, 2)
+                    .map((part) => part[0] ?? "")
+                    .join("")
+                    .toUpperCase();
+                  return (
+                    <div
+                      key={member.userId}
+                      className="flex items-center gap-3 rounded-xl border p-3"
+                    >
+                      <Avatar initials={initials} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium">
+                          {member.name}
+                          {member.userId === ownerId ? " (you)" : ""}
+                        </p>
+                        <p className="text-xs capitalize text-muted-foreground">
+                          {member.role}
+                          {member.ward ? ` · ${member.ward}` : ""}
+                        </p>
+                      </div>
+                      {currentMember?.role === "owner" &&
+                        member.userId !== ownerId &&
+                        member.role !== "owner" && (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={memberActionBusy}
+                              aria-label={`${member.role === "admin" ? "Remove admin role from" : "Make"} ${member.name}`}
+                              onClick={() =>
+                                void performMemberAction(
+                                  "set_role",
+                                  member.userId,
+                                  member.role === "admin" ? "member" : "admin",
+                                )
+                              }
+                              className="rounded-lg p-2 text-muted-foreground hover:bg-muted disabled:opacity-50"
+                            >
+                              <Shield className="size-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={memberActionBusy}
+                              aria-label={`Transfer ownership to ${member.name}`}
+                              onClick={() =>
+                                setPendingMemberAction({
+                                  action: "transfer_ownership",
+                                  userId: member.userId,
+                                  name: member.name,
+                                })
+                              }
+                              className="rounded-lg p-2 text-muted-foreground hover:bg-muted disabled:opacity-50"
+                            >
+                              <UsersRound className="size-4" />
+                            </button>
+                          </div>
+                        )}
+                      {canRemove && (
+                        <button
+                          type="button"
+                          disabled={memberActionBusy}
+                          aria-label={`Remove ${member.name}`}
+                          onClick={() =>
+                            setPendingMemberAction({
+                              action: "remove",
+                              userId: member.userId,
+                              name: member.name,
+                            })
+                          }
+                          className="rounded-lg p-2 text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                        >
+                          <UserMinus className="size-4" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+                {!membersLoading && members.length === 0 && (
+                  <p className="py-4 text-center text-sm text-muted-foreground">
+                    No members found.
+                  </p>
+                )}
+              </div>
+            )}
+            <div className="border-t pt-3">
+              {currentMember?.role === "owner" ? (
+                <p className="text-xs text-muted-foreground">
+                  Transfer ownership before leaving this group or channel.
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  disabled={memberActionBusy || !currentMember}
+                  onClick={() =>
+                    setPendingMemberAction({
+                      action: "leave",
+                      userId: ownerId,
+                      name: `this ${contact.kind}`,
+                    })
+                  }
+                  className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                >
+                  <LogOut className="size-4" />
+                  Leave {contact.kind === "channel" ? "channel" : "group"}
+                </button>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+        <Dialog
+          open={profileOpen}
+          onOpenChange={(open) => {
+            if (!profileBusy) setProfileOpen(open);
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>
+                {contact.kind === "channel" ? "Channel information" : "Group information"}
+              </DialogTitle>
+              <DialogDescription>
+                {displayContact.members ?? contact.members ?? 0} members · {displayContact.ward}
+              </DialogDescription>
+            </DialogHeader>
+            {profileError && (
+              <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+                {profileError}
+              </p>
+            )}
+            {membersError && (
+              <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+                {membersError}
+              </p>
+            )}
+            {membersLoading && (
+              <p role="status" className="text-sm text-muted-foreground">
+                Loading group permissions…
+              </p>
+            )}
+            <form onSubmit={(event) => void saveGroupProfile(event)} className="space-y-4">
+              <label className="block space-y-1.5 text-sm font-medium">
+                Group name
+                <input
+                  value={profileTitle}
+                  onChange={(event) => setProfileTitle(event.target.value)}
+                  maxLength={80}
+                  required
+                  disabled={
+                    membersLoading ||
+                    profileBusy ||
+                    (currentMember?.role !== "owner" && currentMember?.role !== "admin")
+                  }
+                  className="w-full rounded-lg border bg-background px-3 py-2 font-normal"
+                />
+              </label>
+              <label className="block space-y-1.5 text-sm font-medium">
+                Ward
+                <select
+                  value={profileWard}
+                  onChange={(event) => {
+                    const selectedWard = WARDS.find((ward) => ward === event.target.value);
+                    if (selectedWard) setProfileWard(selectedWard);
+                  }}
+                  disabled={
+                    membersLoading ||
+                    profileBusy ||
+                    (currentMember?.role !== "owner" && currentMember?.role !== "admin")
+                  }
+                  className="w-full rounded-lg border bg-background px-3 py-2 font-normal"
+                >
+                  {WARDS.map((ward) => (
+                    <option key={ward} value={ward}>
+                      {ward}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block space-y-1.5 text-sm font-medium">
+                Description
+                <textarea
+                  value={profileDescription}
+                  onChange={(event) => setProfileDescription(event.target.value)}
+                  maxLength={500}
+                  rows={4}
+                  disabled={
+                    membersLoading ||
+                    profileBusy ||
+                    (currentMember?.role !== "owner" && currentMember?.role !== "admin")
+                  }
+                  className="w-full resize-y rounded-lg border bg-background px-3 py-2 font-normal"
+                />
+              </label>
+              {(currentMember?.role === "owner" || currentMember?.role === "admin") && (
+                <button
+                  type="submit"
+                  disabled={membersLoading || profileBusy || !profileTitle.trim()}
+                  className="w-full rounded-lg bg-primary px-4 py-2 font-medium text-primary-foreground disabled:opacity-50"
+                >
+                  {profileBusy ? "Saving…" : "Save group details"}
+                </button>
+              )}
+            </form>
+          </DialogContent>
+        </Dialog>
+        <AlertDialog
+          open={Boolean(pendingMemberAction)}
+          onOpenChange={(open) => {
+            if (!open && !memberActionBusy) setPendingMemberAction(null);
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {pendingMemberAction?.action === "transfer_ownership"
+                  ? "Transfer ownership?"
+                  : pendingMemberAction?.action === "leave"
+                    ? `Leave this ${contact.kind}?`
+                    : "Remove this member?"}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {pendingMemberAction?.action === "transfer_ownership"
+                  ? `${pendingMemberAction.name} will become the owner, and you will become an admin.`
+                  : pendingMemberAction?.action === "leave"
+                    ? "You will no longer see this group or receive its messages."
+                    : `${pendingMemberAction?.name} will lose access to this group's messages.`}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={memberActionBusy}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={memberActionBusy}
+                onClick={() => {
+                  if (pendingMemberAction) {
+                    void performMemberAction(
+                      pendingMemberAction.action,
+                      pendingMemberAction.userId,
+                    );
+                  }
+                }}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              >
+                {memberActionBusy ? "Saving…" : "Confirm"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
     </div>
   );

@@ -17,6 +17,7 @@ export interface Contact {
   initials: string;
   ward: Ward;
   kind: ChatKind;
+  description?: string | undefined;
   email?: string | undefined;
   members?: number | undefined;
 }
