@@ -127,6 +127,8 @@ function ChatPage() {
   const [members, setMembers] = useState<SharedChatMember[]>([]);
   const [memberAvatarUrls, setMemberAvatarUrls] = useState<Map<string, string>>(new Map());
   const [memberAvatarError, setMemberAvatarError] = useState("");
+  const [directAvatarUrl, setDirectAvatarUrl] = useState("");
+  const [directAvatarError, setDirectAvatarError] = useState("");
   const [membersLoading, setMembersLoading] = useState(false);
   const [membersError, setMembersError] = useState("");
   const [membersNotice, setMembersNotice] = useState("");
@@ -144,6 +146,20 @@ function ChatPage() {
   const [profileWard, setProfileWard] = useState<Ward>(contact.ward);
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileError, setProfileError] = useState("");
+  const [userProfileOpen, setUserProfileOpen] = useState(false);
+  const [userProfileTarget, setUserProfileTarget] = useState<{
+    userId: string;
+    name: string;
+  } | null>(null);
+  const [userProfile, setUserProfile] = useState<{
+    name: string;
+    about: string;
+    ward: string;
+    business: string;
+    avatarUrl: string;
+  } | null>(null);
+  const [userProfileLoading, setUserProfileLoading] = useState(false);
+  const [userProfileError, setUserProfileError] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -226,6 +242,80 @@ function ChatPage() {
       active = false;
     };
   }, [memberIdsKey, membersOpen, ownerId]);
+
+  useEffect(() => {
+    let active = true;
+    const peerId = displayContact.avatarUserId;
+    setDirectAvatarUrl("");
+    setDirectAvatarError("");
+    if (!peerId || isGroupChat) {
+      return () => {
+        active = false;
+      };
+    }
+
+    void getVisibleProfileAvatarUrls([peerId])
+      .then((urls) => {
+        if (active) setDirectAvatarUrl(urls.get(peerId) ?? "");
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setDirectAvatarError(
+            reason instanceof Error ? reason.message : "Could not load the profile photo.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [displayContact.avatarUserId, isGroupChat]);
+
+  useEffect(() => {
+    let active = true;
+    const target = userProfileTarget;
+    if (!userProfileOpen || !target) {
+      return () => {
+        active = false;
+      };
+    }
+
+    setUserProfileLoading(true);
+    setUserProfileError("");
+    void Promise.all([
+      supabase
+        .from("profiles")
+        .select("name,about,ward,business")
+        .eq("id", target.userId)
+        .maybeSingle(),
+      getVisibleProfileAvatarUrls([target.userId]),
+    ])
+      .then(([profileResult, avatarUrls]) => {
+        if (profileResult.error) throw profileResult.error;
+        if (!profileResult.data) throw new Error("This user profile could not be found.");
+        if (!active) return;
+        setUserProfile({
+          name: profileResult.data.name || target.name,
+          about: profileResult.data.about,
+          ward: profileResult.data.ward,
+          business: profileResult.data.business,
+          avatarUrl: avatarUrls.get(target.userId) ?? "",
+        });
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setUserProfileError(
+            reason instanceof Error ? reason.message : "Could not load this user profile.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setUserProfileLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [userProfileOpen, userProfileTarget]);
 
   const performMemberAction = async (
     action: SharedChatMemberAction,
@@ -315,11 +405,13 @@ function ChatPage() {
   const replyToMessage = (message: Message) => {
     setEditingMessage(null);
     setText("");
+    typing.stopTyping();
     setReplyTo(createMessageReply(message, ownerId, contact.name));
   };
   const beginEditMessage = (message: Message) => {
     if (message.body.type !== "text") return;
     setError("");
+    typing.stopTyping();
     setReplyTo(null);
     setEditingMessage(message);
     setText(message.body.text);
@@ -332,6 +424,7 @@ function ChatPage() {
     try {
       await editOwnTextMessage(ownerId, contact.id, message.id, updatedText);
       setText("");
+      typing.stopTyping();
       setEditingMessage(null);
       setMessageNotice("Message edited.");
     } catch (reason) {
@@ -349,6 +442,7 @@ function ChatPage() {
       if (editingMessage?.id === message.id) {
         setEditingMessage(null);
         setText("");
+        typing.stopTyping();
       }
       setMessageNotice("Message deleted.");
     } catch (reason) {
@@ -398,7 +492,10 @@ function ChatPage() {
       return;
     }
     if (!value) return;
-    if (saveMessage({ type: "text", text: value.slice(0, 4000) })) setText("");
+    if (saveMessage({ type: "text", text: value.slice(0, 4000) })) {
+      setText("");
+      typing.stopTyping();
+    }
   };
   const onFile = async (selected?: File) => {
     if (!selected) return;
@@ -417,6 +514,14 @@ function ChatPage() {
       setError(reason instanceof Error ? reason.message : "Could not prepare this photo.");
     }
   };
+  const openUserProfile = (userId: string, name: string) => {
+    setUserProfileTarget({ userId, name });
+    setUserProfile(null);
+    setUserProfileError("");
+    setUserProfileOpen(true);
+  };
+  const peerUserId = displayContact.avatarUserId;
+  const peerOnline = Boolean(peerUserId && typing.onlineUsers.includes(peerUserId));
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-screen-xl bg-background md:border-x">
@@ -425,15 +530,34 @@ function ChatPage() {
         data-chat-theme={theme}
         className="mx-auto flex h-dvh min-w-0 w-full max-w-5xl flex-col bg-chat md:flex-1"
       >
-        <header className="bg-header text-header-foreground">
+        <header className="bg-header pt-[env(safe-area-inset-top)] text-header-foreground">
           <div className="flex h-16 items-center gap-3 px-2">
             <div className="md:hidden">
               <MobileNavigationButton />
             </div>
-            <Link to="/chats" aria-label="Back to chats" className="rounded-full p-2">
+            <Link
+              to="/chats"
+              aria-label="Back to chats"
+              className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-white/10"
+            >
               <ArrowLeft className="size-5" />
             </Link>
-            <Avatar initials={displayContact.initials} />
+            {peerUserId ? (
+              <button
+                type="button"
+                aria-label={`View ${displayContact.name}'s profile`}
+                onClick={() => openUserProfile(peerUserId, displayContact.name)}
+                className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                <Avatar
+                  initials={displayContact.initials}
+                  online={peerOnline}
+                  {...(directAvatarUrl ? { src: directAvatarUrl } : {})}
+                />
+              </button>
+            ) : (
+              <Avatar initials={displayContact.initials} />
+            )}
             <div className="min-w-0 flex-1">
               <p className="truncate font-semibold">{displayContact.name}</p>
               <p className="text-xs opacity-80">
@@ -452,7 +576,7 @@ function ChatPage() {
                     setProfileError("");
                     setProfileOpen(true);
                   }}
-                  className="rounded-full p-2 hover:bg-white/10"
+                  className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-white/10"
                 >
                   <Info className="size-5" />
                 </button>
@@ -460,7 +584,7 @@ function ChatPage() {
                   type="button"
                   aria-label="Manage group members"
                   onClick={() => setMembersOpen(true)}
-                  className="rounded-full p-2 hover:bg-white/10"
+                  className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-white/10"
                 >
                   <UsersRound className="size-5" />
                 </button>
@@ -532,6 +656,11 @@ function ChatPage() {
             </div>
           )}
         </header>
+        {directAvatarError && (
+          <p role="status" className="bg-warning/30 px-4 py-2 text-xs">
+            Profile photo could not load: {directAvatarError}
+          </p>
+        )}
         <div
           className="flex-1 space-y-2 overflow-y-auto p-3"
           role="log"
@@ -577,7 +706,7 @@ function ChatPage() {
             event.preventDefault();
             send();
           }}
-          className="space-y-2 p-2"
+          className="space-y-2 px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-2"
         >
           {editingMessage && (
             <div className="flex items-center gap-3 rounded-xl border-l-4 border-accent bg-card px-3 py-2">
@@ -592,6 +721,7 @@ function ChatPage() {
                 onClick={() => {
                   setEditingMessage(null);
                   setText("");
+                  typing.stopTyping();
                   setError("");
                 }}
                 aria-label="Cancel edit"
@@ -626,7 +756,7 @@ function ChatPage() {
                 onClick={() => file.current?.click()}
                 aria-label="Share photo"
                 disabled={Boolean(editingMessage)}
-                className="p-2 text-muted-foreground disabled:opacity-40"
+                className="grid size-11 shrink-0 place-items-center text-muted-foreground disabled:opacity-40"
               >
                 <ImagePlus className="size-5" />
               </button>
@@ -802,7 +932,18 @@ function ChatPage() {
                       key={member.userId}
                       className="flex items-center gap-3 rounded-xl border p-3"
                     >
-                      <Avatar initials={initials} {...(avatarUrl ? { src: avatarUrl } : {})} />
+                      <button
+                        type="button"
+                        aria-label={`View ${member.name}'s profile`}
+                        onClick={() => openUserProfile(member.userId, member.name)}
+                        className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      >
+                        <Avatar
+                          initials={initials}
+                          online={typing.onlineUsers.includes(member.userId)}
+                          {...(avatarUrl ? { src: avatarUrl } : {})}
+                        />
+                      </button>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium">
                           {member.name}
@@ -994,6 +1135,79 @@ function ChatPage() {
                 </button>
               )}
             </form>
+          </DialogContent>
+        </Dialog>
+        <Dialog
+          open={userProfileOpen}
+          onOpenChange={(open) => {
+            setUserProfileOpen(open);
+            if (!open) {
+              setUserProfileTarget(null);
+              setUserProfile(null);
+            }
+          }}
+        >
+          <DialogContent>
+            <DialogHeader className="items-center text-center">
+              <Avatar
+                size="xl"
+                initials={(userProfile?.name ?? userProfileTarget?.name ?? "M")
+                  .split(/\s+/)
+                  .slice(0, 2)
+                  .map((part) => part[0] ?? "")
+                  .join("")
+                  .toUpperCase()}
+                online={Boolean(
+                  userProfileTarget && typing.onlineUsers.includes(userProfileTarget.userId),
+                )}
+                {...(userProfile?.avatarUrl ? { src: userProfile.avatarUrl } : {})}
+              />
+              <DialogTitle className="pt-2">
+                {userProfile?.name ?? userProfileTarget?.name ?? "Member profile"}
+              </DialogTitle>
+              <DialogDescription>
+                {userProfileTarget && typing.onlineUsers.includes(userProfileTarget.userId)
+                  ? "Online"
+                  : "Community member"}
+              </DialogDescription>
+            </DialogHeader>
+            {userProfileLoading && (
+              <p role="status" className="text-center text-sm text-muted-foreground">
+                Loading profile…
+              </p>
+            )}
+            {userProfileError && (
+              <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+                {userProfileError}
+              </p>
+            )}
+            {userProfile && (
+              <dl className="space-y-3">
+                {userProfile.about && (
+                  <div className="rounded-lg bg-muted/50 p-3">
+                    <dt className="text-xs font-medium text-muted-foreground">About</dt>
+                    <dd className="mt-1 whitespace-pre-wrap text-sm">{userProfile.about}</dd>
+                  </div>
+                )}
+                {userProfile.ward && (
+                  <div className="rounded-lg bg-muted/50 p-3">
+                    <dt className="text-xs font-medium text-muted-foreground">Ward</dt>
+                    <dd className="mt-1 text-sm">{userProfile.ward}</dd>
+                  </div>
+                )}
+                {userProfile.business && (
+                  <div className="rounded-lg bg-muted/50 p-3">
+                    <dt className="text-xs font-medium text-muted-foreground">Business</dt>
+                    <dd className="mt-1 text-sm">{userProfile.business}</dd>
+                  </div>
+                )}
+                {!userProfile.about && !userProfile.ward && !userProfile.business && (
+                  <p className="text-center text-sm text-muted-foreground">
+                    No additional profile details are available.
+                  </p>
+                )}
+              </dl>
+            )}
           </DialogContent>
         </Dialog>
         <AlertDialog

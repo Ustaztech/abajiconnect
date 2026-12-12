@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  createAdminEmail,
   createEmailTest,
   createModerationEmail,
   createWelcomeEmail,
+  getPublicAppOrigin,
+  getResendConfig,
   sendResendEmail,
 } from "@/lib/resend-email";
 
@@ -18,6 +21,18 @@ describe("Resend emails", () => {
     );
   });
 
+  it("keeps admin-composed email content as escaped plain text", () => {
+    const message = createAdminEmail({
+      subject: "  Community update  ",
+      text: "Hello <script>alert(1)</script>\nWelcome.",
+    });
+
+    expect(message.subject).toBe("Community update");
+    expect(message.text).toBe("Hello <script>alert(1)</script>\nWelcome.");
+    expect(message.html).toContain("Hello &lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(message.html).not.toContain("<script>");
+  });
+
   it("creates a branded welcome email with an escaped app link", () => {
     const message = createWelcomeEmail(
       "https://abaji-connect.onrender.com/?source=welcome&campaign=signup",
@@ -28,6 +43,27 @@ describe("Resend emails", () => {
     expect(message.html).toContain("Abaji Connect");
     expect(message.html).toContain(
       'href="https://abaji-connect.onrender.com/?source=welcome&amp;campaign=signup"',
+    );
+  });
+
+  it("reports all missing server email settings without exposing credential values", () => {
+    expect(() => getResendConfig({ RESEND_API_KEY: " ", RESEND_FROM_EMAIL: "" })).toThrow(
+      "Email delivery is not configured. Set RESEND_API_KEY and RESEND_FROM_EMAIL on the server.",
+    );
+    expect(
+      getResendConfig({ RESEND_API_KEY: " test-key ", RESEND_FROM_EMAIL: " sender@example.com " }),
+    ).toEqual({
+      apiKey: "test-key",
+      from: "sender@example.com",
+    });
+  });
+
+  it("requires secure public app URLs outside localhost", () => {
+    expect(getPublicAppOrigin({ PUBLIC_APP_URL: "http://localhost:8080/path" })).toBe(
+      "http://localhost:8080",
+    );
+    expect(() => getPublicAppOrigin({ PUBLIC_APP_URL: "http://example.com" })).toThrow(
+      "PUBLIC_APP_URL must use HTTPS except for localhost.",
     );
   });
 
@@ -81,6 +117,22 @@ describe("Resend emails", () => {
         { apiKey: "test-key", from: "no-reply@example.com", fetcher },
       ),
     ).rejects.toThrow("Resend could not deliver this email (HTTP 422).");
+  });
+
+  it("includes the Resend diagnostic when the provider rejects a message", async () => {
+    const fetcher = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ message: "Verify your sender domain" }), {
+          status: 422,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    await expect(
+      sendResendEmail(
+        { to: "owner@example.com", subject: "Test", text: "Test", html: "<p>Test</p>" },
+        { apiKey: "test-key", from: "no-reply@example.com", fetcher },
+      ),
+    ).rejects.toThrow("Resend could not deliver this email (HTTP 422): Verify your sender domain");
   });
 
   it("does not make a request without a configured key", async () => {

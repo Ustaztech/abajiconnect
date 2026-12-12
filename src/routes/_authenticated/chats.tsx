@@ -21,7 +21,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useAccount } from "@/lib/account";
 import { type Contact, type Ward, WARDS } from "@/lib/abaji-data";
-import { createSharedChat, useWorkspace } from "@/lib/community-store";
+import { createSharedChat, getVisibleProfileAvatarUrls, useWorkspace } from "@/lib/community-store";
 import { loadUnreadCounts, previewOf, useAllMessages } from "@/lib/chat-store";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -92,6 +92,8 @@ function Chats() {
   const [submitting, setSubmitting] = useState(false);
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [unreadError, setUnreadError] = useState("");
+  const [avatarUrls, setAvatarUrls] = useState<Map<string, string>>(new Map());
+  const [avatarError, setAvatarError] = useState("");
   const [showWelcomeAnnouncement, setShowWelcomeAnnouncement] = useState(true);
   const query = q.trim().toLocaleLowerCase();
   const rows = workspace.chats
@@ -105,6 +107,36 @@ function Chats() {
         ),
     )
     .sort((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0));
+  const avatarUserIdsKey = [
+    ...new Set(workspace.chats.flatMap((chat) => (chat.avatarUserId ? [chat.avatarUserId] : []))),
+  ]
+    .sort()
+    .join(",");
+
+  useEffect(() => {
+    let active = true;
+    setAvatarError("");
+    if (!avatarUserIdsKey) {
+      setAvatarUrls(new Map());
+      return () => {
+        active = false;
+      };
+    }
+    void getVisibleProfileAvatarUrls(avatarUserIdsKey.split(","))
+      .then((urls) => {
+        if (active) setAvatarUrls(urls);
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setAvatarError(
+            reason instanceof Error ? reason.message : "Could not load permitted profile photos.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [avatarUserIdsKey]);
 
   useEffect(() => {
     if (!ownerId) {
@@ -205,6 +237,11 @@ function Chats() {
           Unread indicators are temporarily unavailable.
         </p>
       )}
+      {avatarError && (
+        <p role="status" className="mx-4 mt-3 rounded-lg bg-warning/30 p-3 text-sm">
+          Profile photos could not load: {avatarError}
+        </p>
+      )}
       {showWelcomeAnnouncement && (
         <aside
           aria-label="Community welcome announcement"
@@ -269,6 +306,7 @@ function Chats() {
         {rows.map(({ chat, last }) => {
           const KindIcon = iconFor(chat.kind);
           const unreadCount = unreadCounts[chat.id] ?? 0;
+          const avatarUrl = chat.avatarUserId ? avatarUrls.get(chat.avatarUserId) : undefined;
           return (
             <li key={chat.id}>
               <Link
@@ -276,7 +314,7 @@ function Chats() {
                 params={{ id: chat.id }}
                 className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/70"
               >
-                <Avatar initials={chat.initials} />
+                <Avatar initials={chat.initials} {...(avatarUrl ? { src: avatarUrl } : {})} />
                 <div className="min-w-0">
                   <p className="flex items-center gap-1 truncate font-semibold">
                     <KindIcon className="size-4 shrink-0 text-primary" aria-hidden />

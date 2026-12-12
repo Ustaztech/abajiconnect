@@ -38,6 +38,7 @@ const ContactSchema = z.object({
   initials: z.string(),
   ward: WardSchema,
   kind: z.enum(["person", "group", "channel", "business"]),
+  avatarUserId: z.string().uuid().optional(),
   description: z.string().max(500).optional(),
   email: z.string().email().optional(),
   members: z.number().int().nonnegative().optional(),
@@ -316,6 +317,7 @@ async function refreshSharedWorkspace(ownerId: string | null) {
           initials: initialsFor(name),
           ward: toWard(peer?.ward || chat.ward),
           kind: chat.kind === "direct" ? "person" : chat.kind,
+          ...(chat.kind === "direct" && peerId ? { avatarUserId: peerId } : {}),
           ...(chat.description ? { description: chat.description } : {}),
           ...(local?.email ? { email: local.email } : {}),
           members: members.length,
@@ -648,6 +650,7 @@ export async function getSharedChat(ownerId: string, chatId: string) {
     initials: initialsFor(name),
     ward: toWard(peer?.ward || chat.ward),
     kind: chat.kind === "direct" ? "person" : chat.kind,
+    ...(chat.kind === "direct" && peerId ? { avatarUserId: peerId } : {}),
     ...(chat.description ? { description: chat.description } : {}),
     members: members.length,
   };
@@ -699,6 +702,7 @@ export async function createSharedChat(
       initials: initialsFor(recipient.name),
       ward: toWard(recipient.ward),
       kind: "person",
+      avatarUserId: recipient.id,
       email,
       members: 2,
     };

@@ -1,10 +1,17 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, ImagePlus, Plus, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ImagePlus, Mic, Plus, Type, X } from "lucide-react";
 import { AppShell, Avatar } from "@/components/abaji/AppShell";
 import { ReportDialog } from "@/components/abaji/ReportDialog";
 import { StatusVoiceRecorder, type StatusAudioType } from "@/components/abaji/VoiceRecorder";
 import { Button } from "@/components/ui/button";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { useAccount } from "@/lib/account";
@@ -25,6 +32,11 @@ type StatusMedia = {
   previewUrl: string;
 };
 type CommunityAnnouncement = Tables<"community_announcements"> & { publisherName: string };
+const STATUS_COMPOSER_MODES = [
+  { mode: "text", label: "Text", Icon: Type },
+  { mode: "media", label: "Photo/video", Icon: ImagePlus },
+  { mode: "voice", label: "Voice", Icon: Mic },
+] as const;
 
 export const Route = createFileRoute("/updates")({
   head: () => ({
@@ -58,11 +70,13 @@ function Updates() {
   const [checkingPosterRole, setCheckingPosterRole] = useState(Boolean(ownerId));
   const [openStories, setOpenStories] = useState<StatusUpdate[] | null>(null);
   const [openIndex, setOpenIndex] = useState(0);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [composerMode, setComposerMode] = useState<"text" | "media" | "voice">("text");
   const [text, setText] = useState("");
   const [media, setMedia] = useState<StatusMedia | null>(null);
   const [openMediaUrl, setOpenMediaUrl] = useState("");
-  const [statusAvatarUrls, setStatusAvatarUrls] = useState<Map<string, string>>(new Map());
-  const [statusAvatarError, setStatusAvatarError] = useState("");
+  const [authorAvatarUrls, setAuthorAvatarUrls] = useState<Map<string, string>>(new Map());
+  const [authorAvatarError, setAuthorAvatarError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [recordingVoice, setRecordingVoice] = useState(false);
@@ -70,7 +84,7 @@ function Updates() {
   const [now, setNow] = useState(Date.now());
   const mediaInput = useRef<HTMLInputElement>(null);
   const open = openStories?.[openIndex] ?? null;
-  const openAvatarUrl = open?.authorId ? statusAvatarUrls.get(open.authorId) : undefined;
+  const openAvatarUrl = open?.authorId ? authorAvatarUrls.get(open.authorId) : undefined;
   const loadAnnouncements = useCallback(async () => {
     const { data, error: announcementsError } = await supabase
       .from("community_announcements")
@@ -191,36 +205,39 @@ function Updates() {
   }));
   const ownStatus = statusGroups.find((group) => group.authorId === ownerId);
   const recentStatuses = statusGroups.filter((group) => group.authorId !== ownerId);
-  const statusAuthorIdsKey = [
-    ...new Set(live.flatMap((update) => (update.authorId ? [update.authorId] : []))),
+  const authorAvatarUserIdsKey = [
+    ...new Set([
+      ...live.flatMap((update) => (update.authorId ? [update.authorId] : [])),
+      ...announcements.map((announcement) => announcement.publisher_id),
+    ]),
   ]
     .sort()
     .join(",");
 
   useEffect(() => {
     let active = true;
-    setStatusAvatarError("");
-    if (!statusAuthorIdsKey) {
-      setStatusAvatarUrls(new Map());
+    setAuthorAvatarError("");
+    if (!authorAvatarUserIdsKey) {
+      setAuthorAvatarUrls(new Map());
       return () => {
         active = false;
       };
     }
-    void getVisibleProfileAvatarUrls(statusAuthorIdsKey.split(","))
+    void getVisibleProfileAvatarUrls(authorAvatarUserIdsKey.split(","))
       .then((avatars) => {
-        if (active) setStatusAvatarUrls(avatars);
+        if (active) setAuthorAvatarUrls(avatars);
       })
       .catch((reason: unknown) => {
         if (active) {
-          setStatusAvatarError(
-            reason instanceof Error ? reason.message : "Could not load permitted profile photos.",
+          setAuthorAvatarError(
+            reason instanceof Error ? reason.message : "Could not load profile photos.",
           );
         }
       });
     return () => {
       active = false;
     };
-  }, [statusAuthorIdsKey, ownerId]);
+  }, [authorAvatarUserIdsKey, ownerId]);
 
   useEffect(() => {
     let active = true;
@@ -268,6 +285,8 @@ function Updates() {
       });
       setText("");
       setMedia(null);
+      setComposerMode("text");
+      setComposerOpen(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not post this status.");
     } finally {
@@ -357,9 +376,9 @@ function Updates() {
             control who can see your status.
           </p>
         </div>
-        {statusAvatarError && (
+        {authorAvatarError && (
           <p role="status" className="text-xs text-muted-foreground">
-            Profile photos could not load: {statusAvatarError}
+            Profile photos could not load: {authorAvatarError}
           </p>
         )}
         <button
@@ -367,9 +386,9 @@ function Updates() {
           disabled={!ownerId}
           onClick={() => {
             if (ownStatus) openUpdate(ownStatus.updates);
-            else document.getElementById("update-text")?.focus();
+            else setComposerOpen(true);
           }}
-          className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-muted disabled:opacity-70"
+          className="flex min-h-14 w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-muted disabled:opacity-70"
         >
           <span className="relative rounded-full p-0.5 ring-2 ring-primary">
             <Avatar
@@ -406,7 +425,7 @@ function Updates() {
             <ul className="divide-y">
               {recentStatuses.map((group) => {
                 const latest = group.updates[group.updates.length - 1];
-                const avatarUrl = group.authorId ? statusAvatarUrls.get(group.authorId) : undefined;
+                const avatarUrl = group.authorId ? authorAvatarUrls.get(group.authorId) : undefined;
                 return (
                   <li key={group.key}>
                     <button
@@ -507,27 +526,39 @@ function Updates() {
           </p>
         ) : null}
         <ul className="space-y-2">
-          {announcements.map((announcement) => (
-            <li key={announcement.id} className="rounded-xl border bg-card p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="font-semibold">{announcement.title}</p>
-                  <p className="mt-1 whitespace-pre-wrap text-sm">{announcement.body}</p>
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    {announcement.publisherName}
-                    {announcement.ward ? ` · ${announcement.ward}` : ""}
-                    {" · "}
-                    {new Date(announcement.created_at).toLocaleDateString()}
-                  </p>
+          {announcements.map((announcement) => {
+            const avatarUrl = authorAvatarUrls.get(announcement.publisher_id);
+            const initials = announcement.publisherName
+              .split(/\s+/)
+              .map((part) => part[0] ?? "")
+              .join("")
+              .slice(0, 2)
+              .toUpperCase();
+            return (
+              <li key={announcement.id} className="rounded-xl border bg-card p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
+                    <Avatar initials={initials} {...(avatarUrl ? { src: avatarUrl } : {})} />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold">{announcement.title}</p>
+                      <p className="mt-1 whitespace-pre-wrap text-sm">{announcement.body}</p>
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        {announcement.publisherName}
+                        {announcement.ward ? ` · ${announcement.ward}` : ""}
+                        {" · "}
+                        {new Date(announcement.created_at).toLocaleDateString()}
+                      </p>
+                    </div>
+                  </div>
+                  <ReportDialog
+                    targetKind="community_announcement"
+                    targetId={announcement.id}
+                    targetLabel={`community notice “${announcement.title}”`}
+                  />
                 </div>
-                <ReportDialog
-                  targetKind="community_announcement"
-                  targetId={announcement.id}
-                  targetLabel={`community notice “${announcement.title}”`}
-                />
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
           {announcements.length === 0 && !announcementError && (
             <li className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">
               No community notices have been published.
@@ -535,112 +566,175 @@ function Updates() {
           )}
         </ul>
       </section>
-      <form onSubmit={post} className="space-y-3 p-4">
-        <h2 className="font-semibold">Add to my status</h2>
-        <label htmlFor="update-text" className="sr-only">
-          Write a status
-        </label>
-        <textarea
-          id="update-text"
-          maxLength={700}
-          disabled={!ownerId}
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          placeholder={ownerId ? "Share a thought…" : "Sign in to add a status"}
-          rows={3}
-          className="w-full resize-y rounded-xl border bg-card p-3"
-        />
-        <input
-          ref={mediaInput}
-          type="file"
-          accept="image/*,video/mp4"
-          className="sr-only"
-          aria-label="Choose status photo or video"
-          onChange={(event) => {
-            void chooseMedia(event.target.files?.[0]);
-            event.target.value = "";
-          }}
-        />
-        {media && (
-          <div className="relative w-fit">
-            {media.mimeType === "video/mp4" ? (
-              <video
-                src={media.previewUrl}
-                controls
-                preload="metadata"
-                aria-label="Update video preview"
-                className="max-h-40 rounded-xl"
-              />
-            ) : media.mimeType.startsWith("audio/") ? (
-              <audio src={media.previewUrl} controls aria-label="Voice status preview" />
-            ) : (
-              <img
-                src={media.previewUrl}
-                alt="Update photo preview"
-                className="max-h-40 rounded-xl"
-              />
-            )}
-            <button
-              type="button"
-              onClick={() => setMedia(null)}
-              aria-label="Remove status media"
-              className="absolute right-2 top-2 rounded-full bg-background/90 p-1"
-            >
-              <X className="size-4" />
-            </button>
+      <input
+        ref={mediaInput}
+        type="file"
+        accept="image/*,video/mp4"
+        className="sr-only"
+        aria-label="Choose status photo or video"
+        onChange={(event) => {
+          void chooseMedia(event.target.files?.[0]);
+          event.target.value = "";
+        }}
+      />
+      <Sheet
+        open={composerOpen}
+        onOpenChange={(open) => {
+          setComposerOpen(open);
+          if (!open) setComposerMode("text");
+        }}
+      >
+        <SheetContent
+          side="bottom"
+          className="mx-auto max-h-[92dvh] w-full max-w-2xl rounded-t-[2rem] border-border px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-5 sm:rounded-2xl"
+        >
+          <div
+            aria-hidden="true"
+            className="mx-auto mb-4 h-1.5 w-10 shrink-0 rounded-full bg-muted-foreground/30"
+          />
+          <SheetHeader className="mb-5 text-left">
+            <SheetTitle className="font-display text-xl">Add status</SheetTitle>
+            <SheetDescription>
+              Share a moment with your community. Statuses disappear after 24 hours.
+            </SheetDescription>
+          </SheetHeader>
+          <div role="group" aria-label="Status type" className="mb-5 grid grid-cols-3 gap-2">
+            {STATUS_COMPOSER_MODES.map(({ mode, label, Icon }) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={composerMode === mode}
+                onClick={() => {
+                  setComposerMode(mode);
+                  if (mode === "media") mediaInput.current?.click();
+                }}
+                className={`flex min-h-11 items-center justify-center gap-2 rounded-xl border px-2 text-sm font-medium transition-colors ${
+                  composerMode === mode
+                    ? "border-primary/30 bg-primary/10 text-primary"
+                    : "bg-card text-muted-foreground hover:bg-muted"
+                }`}
+              >
+                <Icon className="size-4 shrink-0" aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
           </div>
-        )}
-        <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
-          <span className="text-xs text-muted-foreground">{text.length}/700</span>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={!ownerId || busy}
-              onClick={() => mediaInput.current?.click()}
-              aria-label="Add photo or video to status"
-            >
-              <ImagePlus className="size-4" />
-              Photo/video
-            </Button>
-            <StatusVoiceRecorder
-              disabled={!ownerId || busy}
-              onRecordingChange={setRecordingVoice}
-              onRecorded={(recording) => {
-                setError("");
-                setMedia({
-                  blob: recording.blob,
-                  mimeType: recording.mimeType,
-                  previewUrl: recording.previewUrl,
-                });
-              }}
+          <form onSubmit={post} className="space-y-4">
+            <label htmlFor="update-text" className="sr-only">
+              Write a status
+            </label>
+            <textarea
+              id="update-text"
+              maxLength={700}
+              disabled={!ownerId}
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              placeholder={
+                ownerId
+                  ? composerMode === "text"
+                    ? "What would you like to share?"
+                    : "Add a caption (optional)"
+                  : "Sign in to add a status"
+              }
+              rows={4}
+              className="max-h-48 min-h-28 w-full resize-y rounded-2xl border bg-card p-4 text-base outline-none ring-offset-background placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
             />
-            <Button
-              type="submit"
-              disabled={!ownerId || busy || recordingVoice}
-              className="rounded-full"
-            >
-              {busy ? "Sharing…" : "Share status"}
-            </Button>
-          </div>
-        </div>
-        {!ownerId && (
-          <Link to="/welcome" className="text-sm font-medium text-primary underline">
-            Sign in to add a status
-          </Link>
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-      </form>
+            {media && (
+              <div className="relative w-fit max-w-full rounded-2xl bg-muted p-2">
+                {media.mimeType === "video/mp4" ? (
+                  <video
+                    src={media.previewUrl}
+                    controls
+                    preload="metadata"
+                    aria-label="Update video preview"
+                    className="max-h-48 max-w-full rounded-xl"
+                  />
+                ) : media.mimeType.startsWith("audio/") ? (
+                  <audio src={media.previewUrl} controls aria-label="Voice status preview" />
+                ) : (
+                  <img
+                    src={media.previewUrl}
+                    alt="Update photo preview"
+                    className="max-h-48 max-w-full rounded-xl object-contain"
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMedia(null)}
+                  aria-label="Remove status media"
+                  className="absolute right-3 top-3 grid size-11 place-items-center rounded-full bg-background/90 text-foreground shadow-sm"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            )}
+            {composerMode === "voice" && (
+              <div className="flex flex-col items-start gap-2 rounded-2xl border bg-card p-3">
+                <p className="text-sm font-medium">Record a voice status</p>
+                <StatusVoiceRecorder
+                  disabled={!ownerId || busy}
+                  onRecordingChange={setRecordingVoice}
+                  onRecorded={(recording) => {
+                    setError("");
+                    setMedia({
+                      blob: recording.blob,
+                      mimeType: recording.mimeType,
+                      previewUrl: recording.previewUrl,
+                    });
+                  }}
+                />
+              </div>
+            )}
+            {composerMode === "media" && !media && (
+              <button
+                type="button"
+                disabled={!ownerId || busy}
+                onClick={() => mediaInput.current?.click()}
+                className="flex min-h-20 w-full items-center justify-center gap-2 rounded-2xl border border-dashed bg-card text-sm font-medium text-muted-foreground hover:bg-muted disabled:opacity-50"
+              >
+                <ImagePlus className="size-5" aria-hidden="true" />
+                Choose a photo or MP4 video
+              </button>
+            )}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <span className="text-xs text-muted-foreground">{text.length}/700</span>
+              <div className="flex gap-2 sm:justify-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-11 flex-1 rounded-full sm:flex-none"
+                  onClick={() => setComposerOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={!ownerId || busy || recordingVoice || (!text.trim() && !media)}
+                  className="min-h-11 flex-1 rounded-full sm:flex-none"
+                >
+                  {busy ? "Sharing…" : "Share status"}
+                </Button>
+              </div>
+            </div>
+            {!ownerId && (
+              <Link to="/welcome" className="text-sm font-medium text-primary underline">
+                Sign in to add a status
+              </Link>
+            )}
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+          </form>
+        </SheetContent>
+      </Sheet>
       {open && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label={`Status from ${open.author}`}
-          className="fixed inset-0 z-50 flex flex-col bg-slate-950 p-3 text-white sm:p-5"
+          className="fixed inset-0 z-50 flex flex-col bg-slate-950 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-[calc(0.75rem+env(safe-area-inset-top))] text-white sm:p-5"
         >
           <div className="space-y-3">
             <div

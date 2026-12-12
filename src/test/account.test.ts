@@ -183,4 +183,20 @@ describe("Supabase email and password accounts", () => {
       { onConflict: "user_id" },
     );
   });
+  it("keeps profile photos visible for legacy contacts-only settings", async () => {
+    mocks.getUser.mockResolvedValue({ data: { user: { id: "owner-id" } }, error: null });
+    mocks.maybeSingle.mockResolvedValue({
+      data: {
+        profile_photo_visibility: "contacts",
+        status_visibility: "contacts",
+        chat_visibility: "everyone",
+      },
+      error: null,
+    });
+    await expect(getPrivacySettings()).resolves.toEqual({
+      profile_photo_visibility: "everyone",
+      status_visibility: "contacts",
+      chat_visibility: "everyone",
+    });
+  });
 });

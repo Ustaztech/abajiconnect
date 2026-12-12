@@ -127,7 +127,11 @@ export async function getPrivacySettings(): Promise<PrivacySettings> {
     .eq("user_id", user.id)
     .maybeSingle();
   if (error) throw error;
-  return data ?? DEFAULT_PRIVACY_SETTINGS;
+  if (!data) return DEFAULT_PRIVACY_SETTINGS;
+  return {
+    ...data,
+    profile_photo_visibility: data.profile_photo_visibility === "nobody" ? "nobody" : "everyone",
+  };
 }
 
 export async function savePrivacySettings(settings: PrivacySettings) {

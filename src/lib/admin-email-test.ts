@@ -2,7 +2,12 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertAllowedAdminEmail } from "@/lib/admin-email";
-import { createEmailTest, sendResendEmail } from "@/lib/resend-email";
+import {
+  createEmailTest,
+  getPublicAppOrigin,
+  getResendConfig,
+  sendResendEmail,
+} from "@/lib/resend-email";
 
 export const sendAdminEmailTest = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -21,22 +26,11 @@ export const sendAdminEmailTest = createServerFn({ method: "POST" })
     if (roleError) throw new Error("Could not verify admin permission to test email delivery.");
     if (!isAdmin) throw new Error("Only an administrator can test email delivery.");
 
-    const apiKey = process.env["RESEND_API_KEY"];
-    const from = process.env["RESEND_FROM_EMAIL"];
-    const configuredAppUrl = process.env["PUBLIC_APP_URL"];
-    if (!apiKey || !from || !configuredAppUrl) {
-      throw new Error(
-        "Configure RESEND_API_KEY, RESEND_FROM_EMAIL, and PUBLIC_APP_URL on the server.",
-      );
-    }
-
-    const appUrl = new URL(configuredAppUrl);
-    if (appUrl.protocol !== "https:" && appUrl.hostname !== "localhost") {
-      throw new Error("PUBLIC_APP_URL must use HTTPS.");
-    }
+    const { apiKey, from } = getResendConfig();
+    const appUrl = getPublicAppOrigin();
 
     await sendResendEmail(
-      { ...createEmailTest(appUrl.origin), to: recipient },
+      { ...createEmailTest(appUrl), to: recipient },
       {
         apiKey,
         from,

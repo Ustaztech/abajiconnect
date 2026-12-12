@@ -21,6 +21,42 @@ type ResendOptions = {
   fetcher?: (input: string, init: RequestInit) => Promise<Response>;
 };
 
+type EmailEnvironment = Record<string, string | undefined>;
+
+export function getResendConfig(env: EmailEnvironment = process.env) {
+  const apiKey = env["RESEND_API_KEY"]?.trim();
+  const from = env["RESEND_FROM_EMAIL"]?.trim();
+  const missing = [...(!apiKey ? ["RESEND_API_KEY"] : []), ...(!from ? ["RESEND_FROM_EMAIL"] : [])];
+  if (!apiKey || !from) {
+    throw new Error(
+      `Email delivery is not configured. Set ${missing.join(" and ")} on the server.`,
+    );
+  }
+  return { apiKey, from };
+}
+
+export function getPublicAppOrigin(env: EmailEnvironment = process.env) {
+  const configuredUrl = env["PUBLIC_APP_URL"]?.trim();
+  if (!configuredUrl) {
+    throw new Error("Email links are not configured. Set PUBLIC_APP_URL on the server.");
+  }
+
+  let appUrl: URL;
+  try {
+    appUrl = new URL(configuredUrl);
+  } catch {
+    throw new Error("PUBLIC_APP_URL must be an absolute URL.");
+  }
+  const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(appUrl.hostname);
+  if (appUrl.protocol !== "https:" && !isLoopback) {
+    throw new Error("PUBLIC_APP_URL must use HTTPS except for localhost.");
+  }
+  if (appUrl.username || appUrl.password) {
+    throw new Error("PUBLIC_APP_URL must not contain credentials.");
+  }
+  return appUrl.origin;
+}
+
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (character) => {
     switch (character) {
@@ -114,6 +150,16 @@ export function createEmailTest(appUrl: string) {
   };
 }
 
+export function createAdminEmail(input: { subject: string; text: string }) {
+  const text = input.text.trim();
+  const safeText = escapeHtml(text);
+  return {
+    subject: input.subject.trim(),
+    text,
+    html: `<div style="max-width:600px;margin:0 auto;padding:24px;color:#17233b;font-family:Arial,Helvetica,sans-serif;line-height:1.6;white-space:pre-wrap">${safeText}</div>`,
+  };
+}
+
 export async function sendResendEmail(message: ResendMessage, options: ResendOptions) {
   if (!options.apiKey.trim()) throw new Error("RESEND_API_KEY is not configured.");
   if (!options.from.trim()) throw new Error("RESEND_FROM_EMAIL is not configured.");
@@ -133,6 +179,18 @@ export async function sendResendEmail(message: ResendMessage, options: ResendOpt
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
-    throw new Error(`Resend could not deliver this email (HTTP ${response.status}).`);
+    const body: unknown = await response.json().catch(() => null);
+    const providerMessage =
+      typeof body === "object" &&
+      body !== null &&
+      "message" in body &&
+      typeof body.message === "string"
+        ? body.message.slice(0, 300)
+        : "";
+    throw new Error(
+      `Resend could not deliver this email (HTTP ${response.status})${
+        providerMessage ? `: ${providerMessage}` : "."
+      }`,
+    );
   }
 }

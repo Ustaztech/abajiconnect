@@ -55,7 +55,7 @@ function NavigationLinks({ mobile = false }: { mobile?: boolean }) {
           <Link
             to={to}
             activeOptions={{ exact: to === "/chats" }}
-            className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-primary/10 data-[status=active]:text-primary"
+            className="flex min-h-11 items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-primary/10 data-[status=active]:text-primary"
           >
             <Icon className="size-5 shrink-0" aria-hidden />
             {label}
@@ -111,10 +111,11 @@ export function Avatar({
 }: {
   initials: string;
   online?: boolean;
-  size?: "md" | "lg";
+  size?: "md" | "lg" | "xl";
   src?: string;
 }) {
-  const s = size === "lg" ? "size-16 text-xl" : "size-12 text-base";
+  const s =
+    size === "xl" ? "size-24 text-3xl" : size === "lg" ? "size-16 text-xl" : "size-12 text-base";
   return (
     <div className="relative shrink-0">
       <div
@@ -154,7 +155,7 @@ export function AppShell({
     <div className="mx-auto flex min-h-dvh max-w-screen-xl bg-background md:border-x">
       <DesktopSidebar />
       <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col bg-background md:min-w-0 md:flex-1">
-        <header className="sticky top-0 z-20 border-b border-white/10 bg-header text-header-foreground shadow-sm">
+        <header className="sticky top-0 z-20 border-b border-white/10 bg-header pt-[env(safe-area-inset-top)] text-header-foreground shadow-sm">
           <div className="flex h-16 items-center gap-2 px-3 sm:px-5">
             <div className="md:hidden">
               <MobileNavigationButton />
@@ -166,7 +167,9 @@ export function AppShell({
           </div>
           <OfflineBanner />
         </header>
-        <main className="flex-1 pb-20 md:pb-0">{children}</main>
+        <main className="flex-1 pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0">
+          {children}
+        </main>
         <nav
           aria-label="Bottom navigation"
           className="fixed inset-x-0 bottom-0 z-30 mx-auto max-w-screen-xl border-t border-border/80 bg-card/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-20px_rgba(20,40,80,0.5)] backdrop-blur md:hidden"

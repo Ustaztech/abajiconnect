@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertAllowedAdminEmail } from "@/lib/admin-email";
-import { createModerationEmail, sendResendEmail } from "@/lib/resend-email";
+import { createModerationEmail, getResendConfig, sendResendEmail } from "@/lib/resend-email";
 
 const NotificationInput = z.object({
   decision: z.enum(["approved", "rejected"]),
@@ -22,10 +22,7 @@ export const sendModerationNotification = createServerFn({ method: "POST" })
     if (roleError) throw new Error("Could not verify admin permission to send this notification.");
     if (!isAdmin) throw new Error("Only an administrator can send moderation notifications.");
 
-    const apiKey = process.env["RESEND_API_KEY"];
-    const from = process.env["RESEND_FROM_EMAIL"];
-    if (!apiKey) throw new Error("Configure RESEND_API_KEY on the server to send email.");
-    if (!from) throw new Error("Configure RESEND_FROM_EMAIL with a verified sender address.");
+    const { apiKey, from } = getResendConfig();
 
     let ownerId: string;
     let listingName: string;

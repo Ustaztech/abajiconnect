@@ -189,92 +189,110 @@ function Profile() {
       }
     >
       <form
-        className="space-y-4 p-4"
+        className="mx-auto max-w-2xl space-y-5 px-4 py-5 sm:px-6"
         onSubmit={(e) => {
           e.preventDefault();
           void save();
         }}
       >
-        <div className="flex flex-col items-center gap-2">
-          <Avatar initials={initials} size="lg" {...(avatarUrl ? { src: avatarUrl } : {})} />
-          <input
-            ref={fileInput}
-            type="file"
-            accept="image/*"
-            className="sr-only"
-            aria-label="Choose profile photo"
-            onChange={(e) => {
-              void onAvatarSelected(e.target.files?.[0]);
-              e.target.value = "";
-            }}
+        <section className="relative overflow-hidden rounded-3xl border bg-gradient-to-br from-primary/10 via-card to-amber-500/10 p-5 text-center sm:p-7">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-12 -top-16 size-48 rounded-full bg-primary/10 blur-3xl"
           />
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={uploading || busy}
-            onClick={() => fileInput.current?.click()}
-          >
-            <Camera className="size-4" />
-            {uploading ? "Uploading…" : "Change profile photo"}
-          </Button>
-          <p className="max-w-sm text-center text-xs text-muted-foreground">
-            Your photo appears on your profile and in Status. Visibility follows your profile photo
-            privacy setting.
-          </p>
-        </div>
-        <p className="break-all text-center text-sm text-muted-foreground">
-          {account ? account.email : ""}
-        </p>
-        <label className="block text-sm font-medium">
-          Name
-          <input
-            required
-            maxLength={25}
-            value={p.name}
-            onChange={(e) => change("name", e.target.value)}
-            className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
-          />
-        </label>
-        <label className="block text-sm font-medium">
-          About
-          <input
-            maxLength={139}
-            value={p.about}
-            onChange={(e) => change("about", e.target.value)}
-            className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
-          />
-        </label>
-        <label className="block text-sm font-medium">
-          Ward / neighbourhood
-          <select
-            value={p.ward}
-            onChange={(e) => change("ward", e.target.value)}
-            className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
-          >
-            <option value="">Choose your ward</option>
-            {WARDS.map((w) => (
-              <option key={w}>{w}</option>
-            ))}
-          </select>
-        </label>
-        <label className="block text-sm font-medium">
-          Business category (optional)
-          <input
-            maxLength={60}
-            value={p.business}
-            onChange={(e) => change("business", e.target.value)}
-            className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
-          />
-        </label>
-        <section className="space-y-3 rounded-xl border p-4" aria-labelledby="privacy-title">
+          <div className="relative flex flex-col items-center gap-3">
+            <Avatar initials={initials} size="xl" {...(avatarUrl ? { src: avatarUrl } : {})} />
+            <input
+              ref={fileInput}
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              aria-label="Choose profile photo"
+              onChange={(e) => {
+                void onAvatarSelected(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="default"
+              disabled={uploading || busy}
+              onClick={() => fileInput.current?.click()}
+              className="min-h-11 rounded-full"
+            >
+              <Camera className="size-4" />
+              {uploading ? "Uploading…" : "Change profile photo"}
+            </Button>
+            <p className="max-w-sm text-sm text-muted-foreground">
+              Your photo appears on your profile and in Status. Visibility follows your profile
+              photo privacy setting.
+            </p>
+            <p className="mt-1 max-w-full break-all text-sm font-medium text-foreground/80">
+              {account ? account.email : ""}
+            </p>
+          </div>
+        </section>
+        <section className="space-y-4 rounded-2xl border bg-card p-4 sm:p-5">
+          <div>
+            <h2 className="font-display text-lg font-semibold">Profile information</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Let neighbours know who you are and what you do.
+            </p>
+          </div>
+          <label className="block space-y-1.5 text-sm font-medium">
+            Name
+            <input
+              required
+              maxLength={25}
+              value={p.name}
+              onChange={(e) => change("name", e.target.value)}
+              className="min-h-12 w-full rounded-xl border bg-background px-3 py-3 font-normal outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </label>
+          <label className="block space-y-1.5 text-sm font-medium">
+            About
+            <input
+              maxLength={139}
+              value={p.about}
+              onChange={(e) => change("about", e.target.value)}
+              className="min-h-12 w-full rounded-xl border bg-background px-3 py-3 font-normal outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </label>
+          <label className="block space-y-1.5 text-sm font-medium">
+            Ward / neighbourhood
+            <select
+              value={p.ward}
+              onChange={(e) => change("ward", e.target.value)}
+              className="min-h-12 w-full rounded-xl border bg-background px-3 py-3 font-normal outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <option value="">Choose your ward</option>
+              {WARDS.map((w) => (
+                <option key={w}>{w}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block space-y-1.5 text-sm font-medium">
+            Business category (optional)
+            <input
+              maxLength={60}
+              value={p.business}
+              onChange={(e) => change("business", e.target.value)}
+              className="min-h-12 w-full rounded-xl border bg-background px-3 py-3 font-normal outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </label>
+        </section>
+        <section
+          className="space-y-4 rounded-2xl border bg-card p-4 sm:p-5"
+          aria-labelledby="privacy-title"
+        >
           <div>
             <h2 id="privacy-title" className="font-semibold">
               Privacy
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              “People I’ve chatted with” means existing direct-chat contacts. “Nobody” blocks direct
-              messages, including in existing direct chats.
+              Your profile photo is visible to everyone by default. Choose “Nobody” to hide it.
+              “People I’ve chatted with” applies to status and direct-message privacy.
             </p>
           </div>
           {(
@@ -284,17 +302,26 @@ function Profile() {
               ["chat_visibility", "Who can message you directly?"],
             ] as const
           ).map(([key, label]) => (
-            <label key={key} className="block text-sm font-medium">
+            <label key={key} className="block space-y-1.5 text-sm font-medium">
               {label}
               <select
                 value={privacy[key]}
                 disabled={!privacyLoaded || privacyBusy}
                 onChange={(event) => changePrivacy(key, event.target.value as PrivacyVisibility)}
-                className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+                className="min-h-12 w-full rounded-xl border bg-background px-3 py-3 font-normal outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <option value="everyone">Everyone</option>
-                <option value="contacts">People I’ve chatted with</option>
-                <option value="nobody">Nobody</option>
+                {key === "profile_photo_visibility" ? (
+                  <>
+                    <option value="everyone">Everyone — visible</option>
+                    <option value="nobody">Nobody — hidden</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="everyone">Everyone</option>
+                    <option value="contacts">People I’ve chatted with</option>
+                    <option value="nobody">Nobody</option>
+                  </>
+                )}
               </select>
             </label>
           ))}
@@ -308,36 +335,44 @@ function Profile() {
             {privacyBusy ? "Saving privacy…" : privacySaved ? "Privacy saved" : "Save privacy"}
           </Button>
         </section>
-        <Button asChild type="button" variant="outline" className="w-full rounded-full">
-          <Link to="/reset-password">Reset password</Link>
-        </Button>
-        {err && (
-          <p role="alert" className="text-sm text-destructive">
-            {err}
-          </p>
-        )}
-        <Button size="lg" disabled={busy || uploading} className="w-full rounded-full">
-          {busy ? "Please wait…" : saved ? "Saved ✓" : "Save profile"}
-        </Button>
-        {canManageAdminPanel && (
-          <Button asChild variant="outline" size="lg" className="w-full rounded-full">
-            <Link to="/admin">
-              <Shield />
-              Admin panel
-            </Link>
+        <section className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
+          <div>
+            <h2 className="font-display text-lg font-semibold">Account</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Manage your sign-in, appearance and account access.
+            </p>
+          </div>
+          <Button asChild type="button" variant="outline" className="min-h-11 w-full rounded-full">
+            <Link to="/reset-password">Reset password</Link>
           </Button>
-        )}
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          disabled={busy || uploading}
-          onClick={() => void logout()}
-          className="w-full rounded-full"
-        >
-          <LogOut />
-          Sign out
-        </Button>
+          {err && (
+            <p role="alert" className="text-sm text-destructive">
+              {err}
+            </p>
+          )}
+          <Button size="lg" disabled={busy || uploading} className="min-h-12 w-full rounded-full">
+            {busy ? "Please wait…" : saved ? "Saved ✓" : "Save profile"}
+          </Button>
+          {canManageAdminPanel && (
+            <Button asChild variant="outline" size="lg" className="min-h-12 w-full rounded-full">
+              <Link to="/admin">
+                <Shield />
+                Admin panel
+              </Link>
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            disabled={busy || uploading}
+            onClick={() => void logout()}
+            className="min-h-12 w-full rounded-full"
+          >
+            <LogOut />
+            Sign out
+          </Button>
+        </section>
       </form>
     </AppShell>
   );

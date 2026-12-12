@@ -16,7 +16,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { AppShell } from "@/components/abaji/AppShell";
 import { Badge } from "@/components/ui/badge";
@@ -26,6 +26,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Database, Tables } from "@/integrations/supabase/types";
 import { checkAdminAccess } from "@/lib/admin-access";
 import { ADMIN_EMAIL, isAllowedAdminEmail } from "@/lib/admin-email";
+import { sendAdminEmail } from "@/lib/admin-email-send";
 import { sendAdminEmailTest } from "@/lib/admin-email-test";
 import { sendAdminPasswordReset } from "@/lib/admin-password-reset";
 import { sendModerationNotification } from "@/lib/moderation-notifications";
@@ -115,6 +116,7 @@ const EMPTY_ADMIN_DATA: AdminData = {
 };
 
 function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
+  const deliverAdminEmail = useServerFn(sendAdminEmail);
   const sendEmailTest = useServerFn(sendAdminEmailTest);
   const resetPassword = useServerFn(sendAdminPasswordReset);
   const [section, setSection] = useState<AdminSection>("overview");
@@ -127,6 +129,9 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
   const [contactName, setContactName] = useState("");
   const [contactPhone, setContactPhone] = useState("");
   const [contactNote, setContactNote] = useState("");
+  const [emailRecipient, setEmailRecipient] = useState("");
+  const [emailSubject, setEmailSubject] = useState("");
+  const [emailBody, setEmailBody] = useState("");
 
   const load = useCallback(async () => {
     const userQuery =
@@ -212,13 +217,13 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
     };
   }, [load]);
 
-  const perform = async (key: string, action: () => Promise<unknown>) => {
+  const perform = async (key: string, action: () => Promise<unknown>, refresh = true) => {
     setBusy(key);
     setError("");
     setNotice("");
     try {
       await action();
-      await load();
+      if (refresh) await load();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "The admin action failed.");
     } finally {
@@ -310,10 +315,35 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
     });
 
   const sendTestEmail = () =>
-    perform("email-test", async () => {
-      const result = await sendEmailTest({ data: {} });
-      setNotice(`Test email sent to ${result.recipient}.`);
-    });
+    perform(
+      "email-test",
+      async () => {
+        const result = await sendEmailTest({ data: {} });
+        setNotice(`Test email sent to ${result.recipient}.`);
+      },
+      false,
+    );
+
+  const sendOneOffEmail = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    return perform(
+      "email-send",
+      async () => {
+        const result = await deliverAdminEmail({
+          data: {
+            recipient: emailRecipient,
+            subject: emailSubject,
+            body: emailBody,
+          },
+        });
+        setNotice(`Email sent to ${result.recipient}.`);
+        setEmailRecipient("");
+        setEmailSubject("");
+        setEmailBody("");
+      },
+      false,
+    );
+  };
 
   const deleteAnnouncement = (id: string) =>
     perform(`announcement:${id}`, async () => {
@@ -902,6 +932,69 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
                   {busy === "email-test" ? "Sending…" : "Send test email"}
                 </Button>
               </div>
+              <form
+                onSubmit={(event) => void sendOneOffEmail(event)}
+                className="space-y-4 rounded-xl border bg-card p-4"
+              >
+                <div>
+                  <h3 className="font-semibold">Send a one-off email</h3>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Sends one plain-text message to one recipient. Only email people who expect to
+                    hear from you; bulk announcements are disabled.
+                  </p>
+                </div>
+                <label className="block space-y-1.5 text-sm font-medium">
+                  Recipient email
+                  <input
+                    type="email"
+                    required
+                    maxLength={254}
+                    autoComplete="email"
+                    value={emailRecipient}
+                    onChange={(event) => setEmailRecipient(event.target.value)}
+                    className="min-h-11 w-full rounded-lg border bg-background px-3 py-2 font-normal"
+                  />
+                </label>
+                <label className="block space-y-1.5 text-sm font-medium">
+                  Subject
+                  <input
+                    required
+                    maxLength={160}
+                    value={emailSubject}
+                    onChange={(event) => setEmailSubject(event.target.value)}
+                    className="min-h-11 w-full rounded-lg border bg-background px-3 py-2 font-normal"
+                  />
+                </label>
+                <label className="block space-y-1.5 text-sm font-medium">
+                  Message
+                  <textarea
+                    required
+                    maxLength={10_000}
+                    rows={6}
+                    value={emailBody}
+                    onChange={(event) => setEmailBody(event.target.value)}
+                    className="w-full rounded-lg border bg-background px-3 py-3 font-normal"
+                  />
+                </label>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs text-muted-foreground">
+                    {emailBody.length.toLocaleString()}/10,000 characters
+                  </span>
+                  <Button
+                    type="submit"
+                    disabled={
+                      busy !== "" ||
+                      !emailRecipient.trim() ||
+                      !emailSubject.trim() ||
+                      !emailBody.trim()
+                    }
+                    className="min-h-11 rounded-full"
+                  >
+                    <Mail className="size-4" aria-hidden />
+                    {busy === "email-send" ? "Sending…" : "Send email"}
+                  </Button>
+                </div>
+              </form>
               <ConfigurationNotice
                 title="Admin announcements"
                 description="Bulk announcements remain disabled. Recipient opt-in and unsubscribe preferences are not implemented."

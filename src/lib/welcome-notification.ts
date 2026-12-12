@@ -1,7 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { createWelcomeEmail, sendResendEmail } from "@/lib/resend-email";
+import {
+  createWelcomeEmail,
+  getPublicAppOrigin,
+  getResendConfig,
+  sendResendEmail,
+} from "@/lib/resend-email";
 
 export const sendWelcomeNotification = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -29,20 +34,11 @@ export const sendWelcomeNotification = createServerFn({ method: "POST" })
       throw new Error("Welcome emails are available during the first 24 hours after signup.");
     }
 
-    const apiKey = process.env["RESEND_API_KEY"];
-    const from = process.env["RESEND_FROM_EMAIL"];
-    const configuredAppUrl = process.env["PUBLIC_APP_URL"];
-    if (!apiKey) throw new Error("Welcome email delivery is not configured.");
-    if (!from) throw new Error("Welcome email delivery is not configured.");
-    if (!configuredAppUrl) throw new Error("Welcome email delivery is not configured.");
-
-    const appUrl = new URL(configuredAppUrl);
-    if (appUrl.protocol !== "https:" && appUrl.hostname !== "localhost") {
-      throw new Error("The public app URL must use HTTPS.");
-    }
+    const { apiKey, from } = getResendConfig();
+    const appUrl = getPublicAppOrigin();
 
     await sendResendEmail(
-      { ...createWelcomeEmail(appUrl.origin), to: recipient },
+      { ...createWelcomeEmail(appUrl), to: recipient },
       { apiKey, from, idempotencyKey: `welcome-user/${context.userId}` },
     );
     return { sent: true };

@@ -727,6 +727,7 @@ export const useMessages = (ownerId: string, chatId: string) => {
 
 export function useChatTyping(ownerId: string, chatId: string) {
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
+  const [onlineUsers, setOnlineUsers] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState(false);
   const [activity, setActivity] = useState(0);
@@ -738,18 +739,21 @@ export function useChatTyping(ownerId: string, chatId: string) {
   const stopTyping = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = null;
+    activeRef.current = false;
     setActive(false);
-    if (subscribedRef.current) {
-      void channelRef.current
-        ?.untrack()
+    const channel = channelRef.current;
+    if (channel && subscribedRef.current) {
+      void channel
+        .track({ user_id: ownerId, online: true, typing: false })
         .then((result) => {
           if (result !== "ok") setError("Typing indicators could not be stopped.");
         })
         .catch(() => setError("Typing indicators could not be stopped."));
     }
-  }, []);
+  }, [ownerId]);
 
   const notifyTyping = useCallback(() => {
+    activeRef.current = true;
     setActive(true);
     setActivity((current) => current + 1);
   }, []);
@@ -763,27 +767,39 @@ export function useChatTyping(ownerId: string, chatId: string) {
     });
     channelRef.current = channel;
     channel.on("presence", { event: "sync" }, () => {
-      const users = Object.values(channel.presenceState<{ user_id: string; typing: boolean }>())
+      const presences = Object.values(
+        channel.presenceState<{ user_id: string; online?: boolean; typing?: boolean }>(),
+      )
         .flat()
-        .filter((presence) => presence.typing && presence.user_id !== ownerId)
-        .map((presence) => presence.user_id);
-      if (mounted) setTypingUsers([...new Set(users)]);
+        .filter((presence) => presence.user_id !== ownerId);
+      if (mounted) {
+        setOnlineUsers([
+          ...new Set(
+            presences.filter((presence) => presence.online).map((presence) => presence.user_id),
+          ),
+        ]);
+        setTypingUsers([
+          ...new Set(
+            presences.filter((presence) => presence.typing).map((presence) => presence.user_id),
+          ),
+        ]);
+      }
     });
     channel.subscribe((status, subscribeError) => {
       if (!mounted) return;
       if (status === "SUBSCRIBED") {
         subscribedRef.current = true;
         setError(null);
-        if (activeRef.current) {
-          void channel
-            .track({ user_id: ownerId, typing: true })
-            .then((result) => {
-              if (result !== "ok") setError("Typing indicators could not be sent.");
-            })
-            .catch(() => setError("Typing indicators could not be sent."));
-        }
+        void channel
+          .track({ user_id: ownerId, online: true, typing: activeRef.current })
+          .then((result) => {
+            if (result !== "ok") setError("Presence could not be published.");
+          })
+          .catch(() => setError("Presence could not be published."));
       } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
         subscribedRef.current = false;
+        setOnlineUsers([]);
+        setTypingUsers([]);
         setError(subscribeError?.message ?? "Typing indicators could not connect.");
       }
     });
@@ -795,17 +811,17 @@ export function useChatTyping(ownerId: string, chatId: string) {
       timerRef.current = null;
       channelRef.current = null;
       setTypingUsers([]);
+      setOnlineUsers([]);
       void supabase.removeChannel(channel);
     };
   }, [ownerId, chatId]);
 
   useEffect(() => {
     activeRef.current = active;
-    if (!active) return;
     const channel = channelRef.current;
-    if (channel && subscribedRef.current) {
+    if (active && channel && subscribedRef.current) {
       void channel
-        .track({ user_id: ownerId, typing: true })
+        .track({ user_id: ownerId, online: true, typing: true })
         .then((result) => {
           if (result !== "ok") setError("Typing indicators could not be sent.");
           else setError(null);
@@ -815,24 +831,25 @@ export function useChatTyping(ownerId: string, chatId: string) {
         });
     }
     if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
-      setActive(false);
-      if (subscribedRef.current) {
-        void channel
-          ?.untrack()
-          .then((result) => {
-            if (result !== "ok") setError("Typing indicators could not be stopped.");
-          })
-          .catch(() => setError("Typing indicators could not be stopped."));
-      }
-    }, 1200);
+    timerRef.current = active
+      ? setTimeout(() => {
+          timerRef.current = null;
+          stopTyping();
+        }, 1200)
+      : null;
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = null;
     };
-  }, [active, activity, ownerId]);
+  }, [active, activity, ownerId, stopTyping]);
 
-  return { isTyping: typingUsers.length > 0, error, notifyTyping, stopTyping };
+  return {
+    isTyping: typingUsers.length > 0,
+    onlineUsers,
+    error,
+    notifyTyping,
+    stopTyping,
+  };
 }
 
 export function useMessageSyncError(ownerId: string) {

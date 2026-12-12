@@ -14,6 +14,8 @@ const {
   reactionDelete,
   reactionDeleteFilters,
   reactionUpsert,
+  visibleProfileAvatars,
+  signProfileAvatars,
   selectStatus,
   singleStatus,
   updateChatProfileAction,
@@ -50,6 +52,8 @@ const {
     reactionDelete,
     reactionDeleteFilters,
     reactionUpsert: vi.fn(() => Promise.resolve({ error: null })),
+    visibleProfileAvatars: vi.fn(),
+    signProfileAvatars: vi.fn(),
     editMessageAction: vi.fn(),
     deleteMessageAction: vi.fn(),
     manageChatMemberAction: vi.fn(),
@@ -73,7 +77,9 @@ vi.mock("@/integrations/supabase/client", () => ({
               ? lookupUserAction(args)
               : name === "update_chat_profile"
                 ? updateChatProfileAction(args)
-                : Promise.resolve({ data: [], error: null }),
+                : name === "visible_profile_avatars"
+                  ? visibleProfileAvatars(args)
+                  : Promise.resolve({ data: [], error: null }),
     ),
     from: vi.fn((table: string) => {
       if (table === "status_updates") return { insert: insertStatus };
@@ -83,7 +89,11 @@ vi.mock("@/integrations/supabase/client", () => ({
       return { upsert: upsertMessage };
     }),
     storage: {
-      from: vi.fn(() => ({ upload: uploadMedia })),
+      from: vi.fn((bucket: string) =>
+        bucket === "profile-avatars"
+          ? { createSignedUrls: signProfileAvatars }
+          : { upload: uploadMedia },
+      ),
     },
   },
 }));
@@ -93,6 +103,7 @@ import {
   createChat,
   createSharedUpdate,
   createUpdate,
+  getVisibleProfileAvatarUrls,
   getWorkspace,
   inviteSharedChatMember,
   manageSharedChatMember,
@@ -212,6 +223,33 @@ describe("local workspace", () => {
       updates: [],
       emergencyContacts: [],
     });
+  });
+
+  it("uses only avatars returned by the privacy-filtered server lookup", async () => {
+    const visibleUserId = crypto.randomUUID();
+    const hiddenUserId = crypto.randomUUID();
+    visibleProfileAvatars.mockResolvedValue({
+      data: [{ object_name: `${visibleUserId}/avatar.jpg` }],
+      error: null,
+    });
+    signProfileAvatars.mockResolvedValue({
+      data: [
+        {
+          path: `${visibleUserId}/avatar.jpg`,
+          signedUrl: "https://images.example/visible-avatar.jpg",
+          error: null,
+        },
+      ],
+      error: null,
+    });
+
+    await expect(
+      getVisibleProfileAvatarUrls([visibleUserId, hiddenUserId, visibleUserId]),
+    ).resolves.toEqual(new Map([[visibleUserId, "https://images.example/visible-avatar.jpg"]]));
+    expect(visibleProfileAvatars).toHaveBeenCalledWith({
+      _user_ids: [visibleUserId, hiddenUserId],
+    });
+    expect(signProfileAvatars).toHaveBeenCalledWith([`${visibleUserId}/avatar.jpg`], 300);
   });
 
   it("creates a business chat and stores status updates locally", () => {
