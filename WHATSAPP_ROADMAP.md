@@ -29,7 +29,8 @@ Edit/delete is currently limited to text messages; attachments need a storage-cl
 
 ### 3. Status and profile privacy
 
-- Verify profile-photo and status visibility at both UI and database/storage layers for everyone, contacts, and nobody.
+- Profile photos use the visibility-aware RPC and private storage policy; the latest migration removes the administrator bypass so contacts/nobody settings apply consistently. **Migration pending.**
+- Static policy audit: status rows use `can_view_status`, private media is selectable only while its status row is visible and unexpired, and signed URLs expire no later than the update. **Live checks still require applying the migrations.**
 - Add audience selection/exceptions and status-view receipts only with clear privacy semantics.
 - Keep media private, signed briefly, and inaccessible after expiry; plan safe storage cleanup.
 
