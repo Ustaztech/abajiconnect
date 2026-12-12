@@ -1,7 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { BadgeCheck, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useState } from "react";
 import { AppShell, Avatar } from "@/components/abaji/AppShell";
+import { VerifiedBadge } from "@/components/abaji/VerifiedBadge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -113,15 +114,8 @@ function Market() {
                   {business.category} · {business.ward}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {business.verified ? (
-                    <span className="inline-flex items-center gap-1">
-                      <BadgeCheck className="size-3.5 text-primary" aria-hidden />
-                      Admin checked
-                    </span>
-                  ) : (
-                    "Awaiting review"
-                  )}{" "}
-                  · {business.items.length} catalog items
+                  {business.verified ? <VerifiedBadge /> : "Awaiting review"} ·{" "}
+                  {business.items.length} catalog items
                 </p>
               </div>
             </Link>

@@ -176,7 +176,7 @@ function Profile() {
   };
   return (
     <AppShell
-      title="Profile"
+      title="Profile & settings"
       action={
         <Button
           variant="ghost"
@@ -283,16 +283,18 @@ function Profile() {
           </label>
         </section>
         <section
-          className="space-y-4 rounded-2xl border bg-card p-4 sm:p-5"
+          className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-4 sm:p-5"
           aria-labelledby="privacy-title"
+          id="privacy-settings"
         >
           <div>
             <h2 id="privacy-title" className="font-semibold">
-              Privacy
+              Privacy and status
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">
               Your profile photo is visible to everyone by default. Choose “Nobody” to hide it.
-              “People I’ve chatted with” applies to status and direct-message privacy.
+              Status choices control who can see your updates. “People I’ve chatted with” also
+              limits who can start a direct chat.
             </p>
           </div>
           {(

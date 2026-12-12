@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getChatTheme, saveChatTheme } from "@/lib/chat-theme";
+import {
+  getChatBackground,
+  getChatTheme,
+  saveChatBackground,
+  saveChatTheme,
+} from "@/lib/chat-theme";
 
 beforeEach(() => {
   localStorage.clear();
@@ -35,5 +40,37 @@ describe("chat themes", () => {
     );
 
     setItem.mockRestore();
+  });
+
+  it("saves a custom background for one account and chat", () => {
+    const ownerId = crypto.randomUUID();
+    const chatId = crypto.randomUUID();
+    const background = {
+      color: "#135e4a",
+      imageDataUrl: "data:image/jpeg;base64,aGVsbG8=",
+    };
+
+    saveChatBackground(ownerId, chatId, background);
+
+    expect(getChatBackground(ownerId, chatId)).toEqual(background);
+    expect(getChatBackground(crypto.randomUUID(), chatId)).toEqual({
+      color: "",
+      imageDataUrl: "",
+    });
+  });
+
+  it("rejects unsafe or invalid custom background values", () => {
+    expect(() =>
+      saveChatBackground(crypto.randomUUID(), crypto.randomUUID(), {
+        color: "red",
+        imageDataUrl: "",
+      }),
+    ).toThrow("Choose a valid background color.");
+    expect(() =>
+      saveChatBackground(crypto.randomUUID(), crypto.randomUUID(), {
+        color: "",
+        imageDataUrl: "https://example.com/image.jpg",
+      }),
+    ).toThrow("Choose a smaller JPEG background image.");
   });
 });

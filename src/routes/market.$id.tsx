@@ -1,17 +1,8 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import {
-  ArrowLeft,
-  BadgeCheck,
-  Clock,
-  MapPin,
-  MessageCircle,
-  Phone,
-  Plus,
-  Send,
-  X,
-} from "lucide-react";
+import { ArrowLeft, Clock, MapPin, MessageCircle, Phone, Plus, Send, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { VerifiedBadge } from "@/components/abaji/VerifiedBadge";
 import {
   Dialog,
   DialogContent,
@@ -150,14 +141,7 @@ function BusinessPage() {
             {business.ward}
           </span>
           <span className="inline-flex items-center gap-1 text-xs opacity-90">
-            {business.verified ? (
-              <>
-                <BadgeCheck className="size-4" aria-hidden />
-                Admin checked
-              </>
-            ) : (
-              "Awaiting admin review"
-            )}
+            {business.verified ? <VerifiedBadge /> : "Awaiting admin review"}
           </span>
         </div>
         <div className="mt-2">

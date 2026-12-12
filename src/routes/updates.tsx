@@ -375,6 +375,13 @@ function Updates() {
             Photos, videos, voice notes and text disappear after 24 hours. Your privacy settings
             control who can see your status.
           </p>
+          <Link
+            to="/profile"
+            hash="privacy-settings"
+            className="mt-2 inline-flex min-h-11 items-center rounded-full text-sm font-semibold text-primary underline-offset-4 hover:underline"
+          >
+            Manage status privacy
+          </Link>
         </div>
         {authorAvatarError && (
           <p role="status" className="text-xs text-muted-foreground">

@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { BadgeCheck, MessageCircle, Phone, Plus, Siren } from "lucide-react";
+import { MessageCircle, Phone, Plus, Siren } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AppShell, Avatar } from "@/components/abaji/AppShell";
 import { Button } from "@/components/ui/button";
 import { ReportDialog } from "@/components/abaji/ReportDialog";
+import { VerifiedBadge } from "@/components/abaji/VerifiedBadge";
 import {
   Dialog,
   DialogContent,
@@ -187,8 +188,8 @@ function Directory() {
         </p>
       )}
       <p className="px-4 pb-3 text-xs text-muted-foreground">
-        Listings marked “Admin checked” were reviewed by a community administrator; this is not a
-        guarantee of work quality.
+        Verified listings have been reviewed by a community administrator. This is not a guarantee
+        of work quality.
       </p>
       <div className="flex flex-wrap gap-2 px-3">
         <input
@@ -252,15 +253,7 @@ function Directory() {
                     </p>
                   </div>
                 </div>
-                {artisan.verified && (
-                  <span
-                    title="Reviewed by a community administrator"
-                    className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary"
-                  >
-                    <BadgeCheck className="size-3.5" aria-hidden />
-                    Admin checked
-                  </span>
-                )}
+                {artisan.verified && <VerifiedBadge className="mt-1" />}
                 <a
                   href={`mailto:${artisan.email}`}
                   className="break-all text-sm text-primary underline"

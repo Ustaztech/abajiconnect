@@ -328,6 +328,7 @@ export type Database = {
           ward: string;
           business: string;
           created_at: string;
+          banned_until: string | null;
           roles: ("admin" | "moderator" | "user" | "poster")[];
         }[];
       };

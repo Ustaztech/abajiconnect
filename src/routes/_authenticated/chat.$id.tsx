@@ -19,6 +19,7 @@ import {
   MobileNavigationButton,
   OfflineBanner,
 } from "@/components/abaji/AppShell";
+import { Button } from "@/components/ui/button";
 import { MessageBubble } from "@/components/abaji/MessageBubble";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { VoiceRecorder } from "@/components/abaji/VoiceRecorder";
@@ -52,7 +53,15 @@ import {
   type SharedChatMemberAction,
 } from "@/lib/community-store";
 import { WARDS, type Ward } from "@/lib/abaji-data";
-import { CHAT_THEMES, getChatTheme, saveChatTheme, type ChatTheme } from "@/lib/chat-theme";
+import {
+  CHAT_THEMES,
+  getChatBackground,
+  getChatTheme,
+  saveChatBackground,
+  saveChatTheme,
+  type ChatBackgroundSettings,
+  type ChatTheme,
+} from "@/lib/chat-theme";
 import {
   compressImage,
   createMessageReply,
@@ -123,6 +132,11 @@ function ChatPage() {
   const [messageActionBusy, setMessageActionBusy] = useState(false);
   const [reactingMessageId, setReactingMessageId] = useState<string | null>(null);
   const [theme, setTheme] = useState<ChatTheme>(() => getChatTheme(ownerId, contact.id));
+  const [chatBackground, setChatBackground] = useState<ChatBackgroundSettings>(() =>
+    getChatBackground(ownerId, contact.id),
+  );
+  const [backgroundError, setBackgroundError] = useState("");
+  const [backgroundBusy, setBackgroundBusy] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
   const [members, setMembers] = useState<SharedChatMember[]>([]);
   const [memberAvatarUrls, setMemberAvatarUrls] = useState<Map<string, string>>(new Map());
@@ -162,6 +176,7 @@ function ChatPage() {
   const [userProfileError, setUserProfileError] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
+  const backgroundFile = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const business = workspace.businesses.find((entry) => entry.contactId === contact.id);
   const displayContact = workspace.chats.find((chat) => chat.id === contact.id) ?? contact;
@@ -187,6 +202,7 @@ function ChatPage() {
 
   useEffect(() => {
     setTheme(getChatTheme(ownerId, contact.id));
+    setChatBackground(getChatBackground(ownerId, contact.id));
   }, [ownerId, contact.id]);
 
   useEffect(() => {
@@ -388,6 +404,42 @@ function ChatPage() {
     }
   };
 
+  const updateChatBackground = (nextBackground: ChatBackgroundSettings) => {
+    try {
+      saveChatBackground(ownerId, contact.id, nextBackground);
+      setChatBackground(nextBackground);
+      setBackgroundError("");
+    } catch (reason) {
+      setBackgroundError(
+        reason instanceof Error ? reason.message : "Could not save this chat background.",
+      );
+    }
+  };
+
+  const onBackgroundFile = async (selected?: File) => {
+    if (!selected) return;
+    setBackgroundError("");
+    if (!selected.type.startsWith("image/")) {
+      setBackgroundError("Choose an image file.");
+      return;
+    }
+    if (selected.size > 10 * 1024 * 1024) {
+      setBackgroundError("Choose an image smaller than 10 MB.");
+      return;
+    }
+    setBackgroundBusy(true);
+    try {
+      const imageDataUrl = await compressImage(selected, 1280, 0.7);
+      updateChatBackground({ ...chatBackground, imageDataUrl });
+    } catch (reason) {
+      setBackgroundError(
+        reason instanceof Error ? reason.message : "Could not prepare this background image.",
+      );
+    } finally {
+      setBackgroundBusy(false);
+    }
+  };
+
   const saveMessage = (body: Parameters<typeof sendMessage>[2]) => {
     setError("");
     try {
@@ -529,6 +581,14 @@ function ChatPage() {
       <div
         data-chat-theme={theme}
         className="mx-auto flex h-dvh min-w-0 w-full max-w-5xl flex-col bg-chat md:flex-1"
+        style={{
+          backgroundColor: chatBackground.color || undefined,
+          backgroundImage: chatBackground.imageDataUrl
+            ? `url("${chatBackground.imageDataUrl}")`
+            : undefined,
+          backgroundPosition: "center",
+          backgroundSize: "cover",
+        }}
       >
         <header className="bg-header pt-[env(safe-area-inset-top)] text-header-foreground">
           <div className="flex h-16 items-center gap-3 px-2">
@@ -604,15 +664,18 @@ function ChatPage() {
               <PopoverTrigger asChild>
                 <button
                   type="button"
-                  aria-label="Choose chat theme"
+                  aria-label="Change chat appearance"
                   className="rounded-full p-2 hover:bg-white/10"
                 >
                   <Palette className="size-5" />
                 </button>
               </PopoverTrigger>
-              <PopoverContent align="end" className="w-48 p-2">
-                <p className="px-2 py-1 text-sm font-semibold">Chat theme</p>
-                <div role="group" aria-label="Chat themes" className="space-y-1">
+              <PopoverContent
+                align="end"
+                className="max-h-[min(75dvh,38rem)] w-[min(22rem,calc(100vw-1rem))] overflow-y-auto p-3"
+              >
+                <p className="px-1 py-1 text-sm font-semibold">Chat appearance</p>
+                <div role="group" aria-label="Chat colors" className="space-y-1">
                   {CHAT_THEMES.map(({ id, label, swatch }) => (
                     <button
                       key={id}
@@ -627,12 +690,75 @@ function ChatPage() {
                     </button>
                   ))}
                 </div>
+                <div className="mt-3 space-y-3 border-t pt-3">
+                  <label className="flex min-h-11 items-center justify-between gap-3 text-sm font-medium">
+                    Background color
+                    <input
+                      type="color"
+                      aria-label="Choose chat background color"
+                      value={chatBackground.color || "#e8f5ee"}
+                      disabled={backgroundBusy}
+                      onChange={(event) =>
+                        updateChatBackground({
+                          ...chatBackground,
+                          color: event.target.value,
+                        })
+                      }
+                      className="size-11 cursor-pointer rounded-lg border bg-background p-1"
+                    />
+                  </label>
+                  <input
+                    ref={backgroundFile}
+                    type="file"
+                    accept="image/*"
+                    aria-label="Choose a chat background picture"
+                    disabled={backgroundBusy}
+                    className="sr-only"
+                    onChange={(event) => {
+                      void onBackgroundFile(event.target.files?.[0]);
+                      event.target.value = "";
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={backgroundBusy}
+                    className="min-h-11 w-full justify-start"
+                    onClick={() => backgroundFile.current?.click()}
+                  >
+                    <ImagePlus className="size-4" aria-hidden />
+                    {backgroundBusy
+                      ? "Preparing picture…"
+                      : chatBackground.imageDataUrl
+                        ? "Change background picture"
+                        : "Choose background picture"}
+                  </Button>
+                  {backgroundError && (
+                    <p role="alert" className="text-sm text-destructive">
+                      {backgroundError}
+                    </p>
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    Saved on this device for this chat. Pictures are resized before saving.
+                  </p>
+                  {(chatBackground.color || chatBackground.imageDataUrl) && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={backgroundBusy}
+                      className="min-h-11 w-full"
+                      onClick={() => updateChatBackground({ color: "", imageDataUrl: "" })}
+                    >
+                      Reset background
+                    </Button>
+                  )}
+                </div>
               </PopoverContent>
             </Popover>
           </div>
           <p className="bg-header/80 px-4 pb-2 text-xs opacity-90">
-            Messages sync through your Abaji Connect account. Unsent messages remain queued on this
-            device.
+            Messages sync when you are connected. Messages sent offline wait on this device until
+            you reconnect.
           </p>
           <OfflineBanner />
           {typing.isTyping && (

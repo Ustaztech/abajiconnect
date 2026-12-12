@@ -21,14 +21,25 @@ import { useServerFn } from "@tanstack/react-start";
 import { AppShell } from "@/components/abaji/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database, Tables } from "@/integrations/supabase/types";
 import { checkAdminAccess } from "@/lib/admin-access";
-import { ADMIN_EMAIL, isAllowedAdminEmail } from "@/lib/admin-email";
+import { isAllowedAdminEmail } from "@/lib/admin-email";
 import { sendAdminEmail } from "@/lib/admin-email-send";
 import { sendAdminEmailTest } from "@/lib/admin-email-test";
 import { sendAdminPasswordReset } from "@/lib/admin-password-reset";
+import { setAdminUserActive } from "@/lib/admin-user-status";
 import { sendModerationNotification } from "@/lib/moderation-notifications";
 
 export const Route = createFileRoute("/_authenticated/admin")({
@@ -40,13 +51,15 @@ export const Route = createFileRoute("/_authenticated/admin")({
     ],
   }),
   errorComponent: ({ error, reset }) => (
-    <AppShell title="Admin panel">
+    <AppShell title="Community administration">
       <div className="p-4">
         <Card>
           <CardHeader>
-            <CardTitle>Could not verify admin access</CardTitle>
+            <CardTitle>Could not open community administration</CardTitle>
             <CardDescription>
-              {error instanceof Error ? error.message : "The role check failed unexpectedly."}
+              {error instanceof Error
+                ? error.message
+                : "Please try again. If the problem continues, contact the site owner."}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-2">
@@ -54,7 +67,7 @@ export const Route = createFileRoute("/_authenticated/admin")({
               Try again
             </Button>
             <Button asChild variant="ghost">
-              <Link to="/profile">Back to profile</Link>
+              <Link to="/profile">Back to profile and settings</Link>
             </Button>
           </CardContent>
         </Card>
@@ -66,28 +79,46 @@ export const Route = createFileRoute("/_authenticated/admin")({
 
 const SECTIONS = [
   { value: "overview", label: "Overview", icon: LayoutDashboard, adminOnly: false },
-  { value: "roles", label: "Users & roles", icon: Users, adminOnly: true },
-  { value: "businesses", label: "Businesses", icon: BriefcaseBusiness, adminOnly: true },
-  { value: "directory", label: "Artisans", icon: BadgeCheck, adminOnly: true },
-  { value: "updates", label: "Updates", icon: BellRing, adminOnly: false },
-  { value: "reports", label: "Reports", icon: Flag, adminOnly: false },
+  { value: "roles", label: "Users & access", icon: Users, adminOnly: true },
+  { value: "businesses", label: "Business listings", icon: BriefcaseBusiness, adminOnly: true },
+  { value: "directory", label: "Artisan listings", icon: BadgeCheck, adminOnly: true },
+  { value: "updates", label: "Community updates", icon: BellRing, adminOnly: false },
+  { value: "reports", label: "Member reports", icon: Flag, adminOnly: false },
   { value: "contacts", label: "Emergency contacts", icon: Phone, adminOnly: true },
   { value: "notifications", label: "Email", icon: Mail, adminOnly: true },
 ] as const;
 type AdminSection = (typeof SECTIONS)[number]["value"];
+type AssignableRole = "admin" | "moderator" | "poster";
+const ASSIGNABLE_ROLES: { value: AssignableRole; label: string }[] = [
+  { value: "admin", label: "Administrator" },
+  { value: "moderator", label: "Moderator" },
+  { value: "poster", label: "Notice publisher" },
+];
+
+function roleLabel(role: string) {
+  if (role === "admin") return "Administrator";
+  if (role === "moderator") return "Moderator";
+  if (role === "poster") return "Notice publisher";
+  return "Member";
+}
 
 function AdminPanel() {
   const access = Route.useLoaderData();
 
   if (access.state === "unconfigured") {
-    return <AccessNotice title="Admin access is not configured" description={access.message} />;
+    return (
+      <AccessNotice
+        title="Administrator access needs setup"
+        description="The primary administrator has not been set up yet. Contact the site owner."
+      />
+    );
   }
 
   if (access.state === "denied") {
     return (
       <AccessNotice
-        title="Admin access denied"
-        description={`Only ${ADMIN_EMAIL} can access the admin panel. No admin data was loaded.`}
+        title="You do not have access"
+        description="This area is for approved community administrators and moderators."
       />
     );
   }
@@ -119,13 +150,20 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
   const deliverAdminEmail = useServerFn(sendAdminEmail);
   const sendEmailTest = useServerFn(sendAdminEmailTest);
   const resetPassword = useServerFn(sendAdminPasswordReset);
+  const setUserActive = useServerFn(setAdminUserActive);
   const [section, setSection] = useState<AdminSection>("overview");
   const [data, setData] = useState<AdminData>(EMPTY_ADMIN_DATA);
+  const [currentUserId, setCurrentUserId] = useState("");
+  const [canResetPasswords, setCanResetPasswords] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [roleSelections, setRoleSelections] = useState<Record<string, "poster">>({});
+  const [userStatusTarget, setUserStatusTarget] = useState<{
+    userId: string;
+    name: string;
+    active: boolean;
+  } | null>(null);
   const [contactName, setContactName] = useState("");
   const [contactPhone, setContactPhone] = useState("");
   const [contactNote, setContactNote] = useState("");
@@ -134,9 +172,18 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
   const [emailBody, setEmailBody] = useState("");
 
   const load = useCallback(async () => {
+    const {
+      data: { user: currentUser },
+      error: currentUserError,
+    } = await supabase.auth.getUser();
+    if (currentUserError) throw currentUserError;
     const userQuery =
       role === "admin"
         ? supabase.rpc("admin_list_users")
+        : Promise.resolve({ data: [], error: null });
+    const contactsQuery =
+      role === "admin"
+        ? supabase.from("emergency_contacts").select("*").order("name")
         : Promise.resolve({ data: [], error: null });
     const [businesses, artisans, updates, announcements, reports, users, contacts] =
       await Promise.all([
@@ -149,12 +196,14 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
           .order("created_at", { ascending: false }),
         supabase.from("moderation_reports").select("*").order("created_at", { ascending: false }),
         userQuery,
-        supabase.from("emergency_contacts").select("*").order("name"),
+        contactsQuery,
       ]);
     const failure = [businesses, artisans, updates, announcements, reports, users, contacts].find(
       (result) => result.error,
     );
     if (failure?.error) throw failure.error;
+    setCurrentUserId(currentUser?.id ?? "");
+    setCanResetPasswords(isAllowedAdminEmail(currentUser?.email));
     setData({
       businesses: businesses.data ?? [],
       artisans: artisans.data ?? [],
@@ -173,7 +222,7 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
     void load().catch((reason: unknown) => {
       if (active) {
         setError(
-          reason instanceof Error ? reason.message : "Could not load shared administration data.",
+          reason instanceof Error ? reason.message : "Could not load community information.",
         );
         setLoading(false);
       }
@@ -225,7 +274,7 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
       await action();
       if (refresh) await load();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "The admin action failed.");
+      setError(reason instanceof Error ? reason.message : "The change could not be completed.");
     } finally {
       setBusy("");
     }
@@ -288,11 +337,11 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
       if (actionError) throw actionError;
     });
 
-  const assignRole = (userId: string, newRole: "poster") =>
+  const assignRole = (userId: string, newRole: AssignableRole) =>
     perform(`role:${userId}:${newRole}`, async () => {
       const { error: actionError } = await supabase
         .from("user_roles")
-        .upsert({ user_id: userId, role: newRole }, { onConflict: "user_id,role" });
+        .insert({ user_id: userId, role: newRole });
       if (actionError) throw actionError;
     });
 
@@ -307,6 +356,20 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
         .single();
       if (actionError) throw actionError;
     });
+
+  const confirmUserStatusChange = () => {
+    if (!userStatusTarget) return;
+    const target = userStatusTarget;
+    setUserStatusTarget(null);
+    void perform(`user-status:${target.userId}`, async () => {
+      await setUserActive({ data: { userId: target.userId, active: target.active } });
+      setNotice(
+        target.active
+          ? `${target.name}'s account is active again.`
+          : `${target.name}'s account has been deactivated.`,
+      );
+    });
+  };
 
   const requestUserPasswordReset = (userId: string, email: string | null) =>
     perform(`password:${userId}`, async () => {
@@ -452,7 +515,7 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
   if (loading) {
     return (
       <AppShell title="Admin panel">
-        <p className="p-6 text-sm text-muted-foreground">Loading shared admin data…</p>
+        <p className="p-6 text-sm text-muted-foreground">Loading community information…</p>
       </AppShell>
     );
   }
@@ -463,11 +526,14 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-sm text-muted-foreground">Abaji Connect</p>
-            <h2 className="font-display text-2xl font-bold">Community control centre</h2>
+            <h2 className="font-display text-2xl font-bold">Community administration</h2>
+            <p className="mt-1 max-w-xl text-sm text-muted-foreground">
+              Manage access, review local listings, and respond to community reports.
+            </p>
           </div>
           <Badge variant="secondary" className="capitalize">
             <Shield className="mr-1 size-3.5" aria-hidden />
-            {role}
+            {role === "admin" ? "Administrator" : "Moderator"}
           </Badge>
         </div>
 
@@ -475,10 +541,10 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
           role="status"
           className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm"
         >
-          <p className="font-semibold">Admin authorization and shared data are connected.</p>
-          <p className="mt-1 text-muted-foreground">
-            Moderation actions are checked again by Supabase row-level security.
+          <p className="font-semibold">
+            You are signed in with {roleLabel(role).toLowerCase()} access.
           </p>
+          <p className="mt-1 text-muted-foreground">Your access is checked before each change.</p>
         </div>
         {error && (
           <p
@@ -500,23 +566,23 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
 
         <div className="grid gap-4 md:grid-cols-[14rem_minmax(0,1fr)]">
           <nav
-            aria-label="Admin navigation"
+            aria-label="Community administration sections"
             className="h-fit rounded-xl border bg-card p-2 md:sticky md:top-20"
           >
             <p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Admin sections
+              Manage
             </p>
-            <ul className="grid grid-cols-2 gap-1 md:grid-cols-1">
+            <ul className="grid grid-cols-2 gap-1 sm:grid-cols-3 md:grid-cols-1">
               {sections.map(({ value, label, icon: Icon }) => (
                 <li key={value}>
                   <button
                     type="button"
                     aria-current={section === value ? "page" : undefined}
                     onClick={() => setSection(value)}
-                    className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${section === value ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+                    className={`flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${section === value ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
                   >
                     <Icon className="size-4 shrink-0" aria-hidden />
-                    {label}
+                    <span className="min-w-0 break-words">{label}</span>
                   </button>
                 </li>
               ))}
@@ -525,131 +591,164 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
           <div className="min-w-0 space-y-4">
             <section aria-label="Overview" hidden={section !== "overview"} className="space-y-3">
               <StatusCard
-                title="Role authorization"
-                status="Connected"
-                description="Access was checked server-side against the signed-in Supabase user."
+                title="Your access"
+                status="Active"
+                description={`You can ${role === "admin" ? "manage accounts and all community content" : "review reports and community updates"}.`}
                 icon={<Shield className="size-5" aria-hidden />}
               />
               <StatusCard
-                title="Community records"
-                status="Connected"
-                description={`${data.users.length} accounts · ${data.businesses.length} businesses · ${data.artisans.length} artisans · ${data.reports.filter((report) => report.status === "open").length} open reports`}
+                title="Community at a glance"
+                status={`${data.reports.filter((report) => report.status === "open").length} open`}
+                description={
+                  role === "admin"
+                    ? `${data.users.length} people · ${data.businesses.length} businesses · ${data.artisans.length} artisans`
+                    : "Reports from community members waiting for your review."
+                }
                 icon={<BriefcaseBusiness className="size-5" aria-hidden />}
               />
               <StatusCard
-                title="Pending verification"
+                title="Listings to review"
                 status={`${data.businesses.filter((item) => item.review_status === "pending").length + data.artisans.filter((item) => item.review_status === "pending").length}`}
-                description="Business and artisan listings remain private until approved."
+                description="New business and artisan listings waiting for approval."
                 icon={<Mail className="size-5" aria-hidden />}
               />
             </section>
             <section
-              aria-label="Users and roles"
+              aria-label="Users and access"
               hidden={section !== "roles"}
               className="space-y-3"
             >
-              <p className="text-sm text-muted-foreground">
-                User contact details are available to administrators only. Assign an approved poster
-                role to ward leaders or community groups before they publish public notices. Only{" "}
-                {ADMIN_EMAIL} can hold administrator access.
-              </p>
+              <div>
+                <h3 className="font-semibold">People and access</h3>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Give people access to manage the community, review reports, or publish notices.
+                  Deactivated accounts can be restored. The primary administrator cannot be
+                  deactivated or demoted.
+                </p>
+              </div>
               <ul className="space-y-3">
                 {data.users.map((user) => {
-                  const selectedRole = roleSelections[user.id] ?? "";
+                  const name = user.name || user.email || "Community member";
+                  const isDeactivated = Boolean(
+                    user.banned_until && Date.parse(user.banned_until) > Date.now(),
+                  );
+                  const isPrimaryAdmin = isAllowedAdminEmail(user.email);
+                  const rolesToAssign = ASSIGNABLE_ROLES.filter(
+                    ({ value }) => !user.roles.includes(value),
+                  );
                   return (
                     <li key={user.id}>
-                      <Card>
+                      <Card className={isDeactivated ? "border-destructive/30 opacity-80" : ""}>
                         <CardContent className="space-y-3 p-4">
-                          <div>
-                            <p className="font-semibold">{user.name || "Unnamed account"}</p>
-                            <p className="break-all text-sm text-muted-foreground">
-                              {user.email || "No email address"}
-                            </p>
-                            <p className="mt-1 text-xs text-muted-foreground">
-                              {user.ward || "Ward not set"}
-                              {user.business ? ` · ${user.business}` : ""}
-                            </p>
-                            {user.about && (
-                              <p className="mt-2 whitespace-pre-wrap text-sm">{user.about}</p>
-                            )}
-                            <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
-                              {user.id}
-                            </p>
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold">
+                                {user.name || "Unnamed account"}
+                              </p>
+                              <p className="break-all text-sm text-muted-foreground">
+                                {user.email || "No email address"}
+                              </p>
+                              {(user.ward || user.business) && (
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                  {[user.ward, user.business].filter(Boolean).join(" · ")}
+                                </p>
+                              )}
+                            </div>
+                            <Badge variant={isDeactivated ? "destructive" : "secondary"}>
+                              {isDeactivated ? "Deactivated" : "Active"}
+                            </Badge>
                           </div>
-                          <div className="flex flex-wrap gap-1">
+                          {user.about && (
+                            <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+                              {user.about}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-2">
                             {user.roles.length ? (
                               user.roles.map((assignedRole) => (
-                                <span
-                                  key={assignedRole}
-                                  className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-xs capitalize"
-                                >
-                                  {assignedRole}
-                                  <button
-                                    type="button"
-                                    aria-label={`Remove ${assignedRole} role from ${user.name || user.email || "user"}`}
-                                    disabled={
-                                      busy !== "" ||
-                                      (assignedRole === "admin" && isAllowedAdminEmail(user.email))
-                                    }
-                                    title={
-                                      assignedRole === "admin" && isAllowedAdminEmail(user.email)
-                                        ? "The configured administrator role cannot be removed here."
-                                        : undefined
-                                    }
-                                    onClick={() =>
-                                      void removeRole({
-                                        user_id: user.id,
-                                        role: assignedRole,
-                                        created_at: user.created_at,
-                                      })
-                                    }
-                                    className="rounded-full hover:text-destructive"
-                                  >
-                                    <X className="size-3" aria-hidden />
-                                  </button>
-                                </span>
+                                <div key={assignedRole} className="inline-flex items-center gap-1">
+                                  <Badge variant="outline">{roleLabel(assignedRole)}</Badge>
+                                  {assignedRole !== "user" && (
+                                    <button
+                                      type="button"
+                                      aria-label={`Demote ${name} from ${roleLabel(assignedRole)}`}
+                                      disabled={
+                                        busy !== "" || (assignedRole === "admin" && isPrimaryAdmin)
+                                      }
+                                      title={
+                                        assignedRole === "admin" && isPrimaryAdmin
+                                          ? "Primary administrator access is protected."
+                                          : `Demote from ${roleLabel(assignedRole)}`
+                                      }
+                                      onClick={() =>
+                                        void removeRole({
+                                          user_id: user.id,
+                                          role: assignedRole,
+                                          created_at: user.created_at,
+                                        })
+                                      }
+                                      className="grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
+                                    >
+                                      <X className="size-4" aria-hidden />
+                                    </button>
+                                  )}
+                                </div>
                               ))
                             ) : (
-                              <Badge variant="secondary">User</Badge>
+                              <Badge variant="outline">Member</Badge>
                             )}
                           </div>
-                          <div className="flex flex-wrap gap-2">
-                            <select
-                              value={selectedRole}
-                              onChange={(event) => {
-                                const value = event.target.value;
-                                if (value === "poster") {
-                                  setRoleSelections((current) => ({
-                                    ...current,
-                                    [user.id]: value,
-                                  }));
-                                }
-                              }}
-                              aria-label={`Choose a role for ${user.name || user.email || "user"}`}
-                              className="min-w-0 flex-1 rounded-lg border bg-card px-3 py-2"
-                            >
-                              <option value="">Choose role to assign</option>
-                              <option value="poster">Approved poster</option>
-                            </select>
+                          <div className="flex flex-wrap gap-2 border-t pt-3">
+                            {rolesToAssign.map(({ value, label }) => (
+                              <Button
+                                key={value}
+                                type="button"
+                                variant="outline"
+                                disabled={busy !== ""}
+                                onClick={() => void assignRole(user.id, value)}
+                                className="min-h-10"
+                              >
+                                <Plus className="size-4" aria-hidden />
+                                Promote to {label.toLowerCase()}
+                              </Button>
+                            ))}
                             <Button
                               type="button"
-                              disabled={!selectedRole || busy !== ""}
-                              onClick={() => {
-                                if (selectedRole) void assignRole(user.id, selectedRole);
-                              }}
+                              variant={isDeactivated ? "default" : "destructive"}
+                              disabled={
+                                busy !== "" ||
+                                (!isDeactivated && (user.id === currentUserId || isPrimaryAdmin))
+                              }
+                              onClick={() =>
+                                setUserStatusTarget({
+                                  userId: user.id,
+                                  name,
+                                  active: isDeactivated,
+                                })
+                              }
+                              className="min-h-10"
+                              title={
+                                !isDeactivated && user.id === currentUserId
+                                  ? "You cannot deactivate the account you are using."
+                                  : !isDeactivated && isPrimaryAdmin
+                                    ? "The primary administrator account is protected."
+                                    : undefined
+                              }
                             >
-                              <Plus className="size-4" aria-hidden />
-                              Assign role
+                              {isDeactivated ? "Restore account" : "Deactivate account"}
                             </Button>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              disabled={!user.email || busy !== ""}
-                              onClick={() => void requestUserPasswordReset(user.id, user.email)}
-                            >
-                              <KeyRound className="size-4" aria-hidden />
-                              Reset password
-                            </Button>
+                            {canResetPasswords && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                disabled={!user.email || busy !== ""}
+                                onClick={() => void requestUserPasswordReset(user.id, user.email)}
+                                className="min-h-10"
+                              >
+                                <KeyRound className="size-4" aria-hidden />
+                                Send password reset
+                              </Button>
+                            )}
                           </div>
                         </CardContent>
                       </Card>
@@ -658,14 +757,14 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
                 })}
                 {data.users.length === 0 && (
                   <li className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-                    No user accounts were returned.
+                    No accounts were found.
                   </li>
                 )}
               </ul>
             </section>
             <section aria-label="Businesses" hidden={section !== "businesses"}>
               <ModerationList
-                title="Business verification"
+                title="Review business listings"
                 empty="No businesses are waiting for review."
                 entries={data.businesses
                   .filter((item) => item.review_status === "pending")
@@ -682,7 +781,7 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
             </section>
             <section aria-label="Artisans" hidden={section !== "directory"}>
               <ModerationList
-                title="Artisan verification"
+                title="Review artisan listings"
                 empty="No directory listings are waiting for review."
                 entries={data.artisans
                   .filter((item) => item.review_status === "pending")
@@ -911,25 +1010,25 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
               className="space-y-3"
             >
               <ConfigurationNotice
-                title="Moderation email notifications"
-                description="Business and artisan owners are emailed after an administrator approves or rejects a listing. Email failure does not undo the saved decision."
-                requirement="Set server-side RESEND_API_KEY and RESEND_FROM_EMAIL to an address verified in Resend."
+                title="Listing decision emails"
+                description="Business and artisan owners receive an email after a listing is approved or declined."
+                requirement="If delivery fails, check that your hosting settings include the email service key and a verified sender address on abajiconnect.name.ng."
               />
               <ConfigurationNotice
-                title="Branded welcome email"
-                description="New accounts receive a blue-and-gold welcome email with a link back to Abaji Connect. Resend retries are idempotent and available during the first 24 hours after signup."
-                requirement="Set server-side RESEND_API_KEY, RESEND_FROM_EMAIL, and PUBLIC_APP_URL."
+                title="Welcome email"
+                description="New members receive a welcome message with a link to Abaji Connect."
+                requirement="If welcome messages fail, check that your hosting settings include the email service key, a verified sender address, and the public app address."
               />
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
                 <div>
-                  <p className="font-semibold">Test Resend delivery</p>
+                  <p className="font-semibold">Check email delivery</p>
                   <p className="text-sm text-muted-foreground">
-                    Sends a branded test message to {ADMIN_EMAIL}.
+                    Send a test message to the primary administrator.
                   </p>
                 </div>
                 <Button type="button" disabled={busy !== ""} onClick={() => void sendTestEmail()}>
                   <Mail className="size-4" aria-hidden />
-                  {busy === "email-test" ? "Sending…" : "Send test email"}
+                  {busy === "email-test" ? "Sending…" : "Send test message"}
                 </Button>
               </div>
               <form
@@ -937,10 +1036,10 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
                 className="space-y-4 rounded-xl border bg-card p-4"
               >
                 <div>
-                  <h3 className="font-semibold">Send a one-off email</h3>
+                  <h3 className="font-semibold">Send an email</h3>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Sends one plain-text message to one recipient. Only email people who expect to
-                    hear from you; bulk announcements are disabled.
+                    Send a message to one person at a time. Only contact people who expect to hear
+                    from you.
                   </p>
                 </div>
                 <label className="block space-y-1.5 text-sm font-medium">
@@ -996,14 +1095,46 @@ function AuthorizedAdmin({ role }: { role: "admin" | "moderator" }) {
                 </div>
               </form>
               <ConfigurationNotice
-                title="Admin announcements"
-                description="Bulk announcements remain disabled. Recipient opt-in and unsubscribe preferences are not implemented."
-                requirement="Do not send bulk announcements until consent and unsubscribe handling are available."
+                title="Group messages"
+                description="Emailing a large group is not available."
+                requirement="Use individual emails until members can choose to receive group messages and stop them at any time."
               />
             </section>
           </div>
         </div>
       </div>
+      <AlertDialog
+        open={Boolean(userStatusTarget)}
+        onOpenChange={(open) => {
+          if (!open) setUserStatusTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {userStatusTarget?.active ? "Restore this account?" : "Deactivate this account?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {userStatusTarget?.active
+                ? `${userStatusTarget.name} will be able to sign in again.`
+                : `${userStatusTarget?.name} will not be able to sign in. Their profile and content will be kept, and you can restore access later.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmUserStatusChange}
+              className={
+                userStatusTarget?.active
+                  ? undefined
+                  : "bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              }
+            >
+              {userStatusTarget?.active ? "Restore account" : "Deactivate account"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </AppShell>
   );
 }
@@ -1026,8 +1157,8 @@ function ModerationList({
   return (
     <section aria-label={title} className="space-y-2">
       <p className="text-sm text-muted-foreground">
-        Review the submitted details before approval. An “Admin checked” badge records that a
-        community administrator reviewed the listing; it does not guarantee work quality.
+        Review the submitted details before approval. Approved listings show a Verified badge. This
+        confirms a community review, not a guarantee of service quality.
       </p>
       {entries.map((entry) => (
         <Card key={entry.id}>
@@ -1104,7 +1235,7 @@ function StatusCard({
         <span className="text-muted-foreground">{icon}</span>
       </CardHeader>
       <CardContent>
-        <Badge variant={status === "Connected" ? "default" : "outline"}>{status}</Badge>
+        <Badge variant={status === "Active" ? "default" : "outline"}>{status}</Badge>
       </CardContent>
     </Card>
   );
