@@ -24,7 +24,7 @@ Edit/delete is currently limited to text messages; attachments need a storage-cl
 ### 2. Group and channel management
 
 - Existing: group/channel creation and registered-member invitations by email. Implemented in this phase: post-creation invites, owner/admin role controls, member removal, member leave, ownership transfer, and editable group name/ward/description.
-- Add richer member details such as privacy-aware profile photos.
+- Member list shows profile photos only when the existing privacy-aware avatar RPC permits them.
 - Verify Realtime access after removals and ownership changes against the applied Supabase migration.
 
 ### 3. Status and profile privacy

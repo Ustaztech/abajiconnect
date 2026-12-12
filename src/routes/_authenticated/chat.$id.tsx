@@ -43,6 +43,7 @@ import {
 import {
   getSharedChat,
   getSharedChatMembers,
+  getVisibleProfileAvatarUrls,
   inviteSharedChatMember,
   manageSharedChatMember,
   updateSharedChatProfile,
@@ -124,6 +125,8 @@ function ChatPage() {
   const [theme, setTheme] = useState<ChatTheme>(() => getChatTheme(ownerId, contact.id));
   const [membersOpen, setMembersOpen] = useState(false);
   const [members, setMembers] = useState<SharedChatMember[]>([]);
+  const [memberAvatarUrls, setMemberAvatarUrls] = useState<Map<string, string>>(new Map());
+  const [memberAvatarError, setMemberAvatarError] = useState("");
   const [membersLoading, setMembersLoading] = useState(false);
   const [membersError, setMembersError] = useState("");
   const [membersNotice, setMembersNotice] = useState("");
@@ -147,6 +150,10 @@ function ChatPage() {
   const business = workspace.businesses.find((entry) => entry.contactId === contact.id);
   const displayContact = workspace.chats.find((chat) => chat.id === contact.id) ?? contact;
   const currentMember = members.find((member) => member.userId === ownerId);
+  const memberIdsKey = members
+    .map((member) => member.userId)
+    .sort()
+    .join(",");
   const isGroupChat = contact.kind === "group" || contact.kind === "channel";
   const hasCurrentChat = workspace.chats.some((chat) => chat.id === contact.id);
   const reactions = reactionState.reactions;
@@ -193,6 +200,32 @@ function ChatPage() {
       active = false;
     };
   }, [membersOpen, profileOpen, membersRevision, ownerId, contact.id, isGroupChat]);
+
+  useEffect(() => {
+    let active = true;
+    setMemberAvatarError("");
+    if (!membersOpen || !memberIdsKey) {
+      setMemberAvatarUrls(new Map());
+      return () => {
+        active = false;
+      };
+    }
+
+    void getVisibleProfileAvatarUrls(memberIdsKey.split(","))
+      .then((urls) => {
+        if (active) setMemberAvatarUrls(urls);
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setMemberAvatarError(
+            reason instanceof Error ? reason.message : "Could not load permitted profile photos.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [memberIdsKey, membersOpen, ownerId]);
 
   const performMemberAction = async (
     action: SharedChatMemberAction,
@@ -711,6 +744,11 @@ function ChatPage() {
                 {membersError}
               </p>
             )}
+            {memberAvatarError && (
+              <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+                Permitted profile photos could not load: {memberAvatarError}
+              </p>
+            )}
             {membersNotice && (
               <p role="status" className="rounded-lg bg-primary/10 p-3 text-sm">
                 {membersNotice}
@@ -758,12 +796,13 @@ function ChatPage() {
                     .map((part) => part[0] ?? "")
                     .join("")
                     .toUpperCase();
+                  const avatarUrl = memberAvatarUrls.get(member.userId);
                   return (
                     <div
                       key={member.userId}
                       className="flex items-center gap-3 rounded-xl border p-3"
                     >
-                      <Avatar initials={initials} />
+                      <Avatar initials={initials} {...(avatarUrl ? { src: avatarUrl } : {})} />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium">
                           {member.name}
