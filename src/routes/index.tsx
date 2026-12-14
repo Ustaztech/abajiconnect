@@ -99,17 +99,17 @@ function ProductPreview() {
       <div aria-hidden className="absolute inset-8 rounded-full bg-accent/20 blur-3xl" />
       <div className="landing-3d-device">
         <div className="relative overflow-hidden rounded-[2rem] border border-white/60 bg-card shadow-[0_35px_90px_-35px_rgba(27,54,104,0.42)]">
-          <div className="flex items-center justify-between bg-[#174b39] px-5 py-5 text-white">
+          <div className="flex items-center justify-between bg-header px-5 py-5 text-header-foreground">
             <div className="flex items-center gap-3">
-              <span className="grid size-10 place-items-center rounded-2xl bg-white/15 text-white">
+              <span className="grid size-10 place-items-center rounded-2xl bg-header-foreground/15 text-header-foreground">
                 <MessageCircle className="size-5" aria-hidden />
               </span>
               <div>
                 <p className="font-display font-bold">Abaji Connect</p>
-                <p className="text-xs text-white/70">Your neighbourhood, together</p>
+                <p className="text-xs text-header-foreground/70">Your neighbourhood, together</p>
               </div>
             </div>
-            <span className="rounded-full border border-white/20 px-3 py-1 text-xs text-white/90">
+            <span className="rounded-full border border-header-foreground/20 px-3 py-1 text-xs text-header-foreground/90">
               Abaji, FCT
             </span>
           </div>
@@ -263,8 +263,8 @@ function Landing() {
   };
 
   return (
-    <div className="min-h-dvh overflow-x-hidden bg-[#faf9f4] text-[#18372d] dark:bg-background dark:text-foreground">
-      <header className="sticky top-0 z-30 border-b border-[#e7e8df] bg-[#faf9f4]/90 backdrop-blur-xl dark:border-border dark:bg-background/90">
+    <div className="min-h-dvh overflow-x-hidden bg-background text-foreground">
+      <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-xl">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
           <Link to="/" className="flex items-center gap-3">
             <img
@@ -274,33 +274,33 @@ function Landing() {
               height={40}
               className="size-10 rounded-2xl shadow-sm"
             />
-            <span className="font-display text-lg font-extrabold tracking-tight text-[#174b39] dark:text-foreground">
+            <span className="font-display text-lg font-extrabold tracking-tight text-primary">
               Abaji Connect
             </span>
           </Link>
           <nav aria-label="Public navigation" className="hidden items-center gap-7 md:flex">
             <Link
               to="/directory"
-              className="text-sm font-medium text-muted-foreground transition hover:text-[#168453]"
+              className="text-sm font-medium text-muted-foreground transition hover:text-primary"
             >
               Directory
             </Link>
             <Link
               to="/market"
-              className="text-sm font-medium text-muted-foreground transition hover:text-[#168453]"
+              className="text-sm font-medium text-muted-foreground transition hover:text-primary"
             >
               Local market
             </Link>
             <Link
               to="/updates"
-              className="text-sm font-medium text-muted-foreground transition hover:text-[#168453]"
+              className="text-sm font-medium text-muted-foreground transition hover:text-primary"
             >
               Community updates
             </Link>
           </nav>
           <div className="flex items-center gap-2">
             {installButton(
-              "hidden min-h-10 items-center gap-2 rounded-full border border-[#174b39]/20 bg-white px-4 text-sm font-semibold text-[#174b39] transition hover:border-[#174b39]/40 hover:bg-[#f1f5ef] dark:bg-card dark:text-foreground sm:inline-flex",
+              "hidden min-h-10 items-center gap-2 rounded-full border border-primary/20 bg-card px-4 text-sm font-semibold text-primary transition hover:border-primary/40 hover:bg-primary/5 sm:inline-flex",
             )}
             <button
               type="button"
@@ -318,14 +318,14 @@ function Landing() {
             {!signedIn && (
               <Link
                 to={cta.to}
-                className="hidden rounded-full px-4 py-2.5 text-sm font-semibold text-[#174b39] transition hover:bg-[#174b39]/5 dark:text-foreground sm:inline-flex"
+                className="hidden rounded-full px-4 py-2.5 text-sm font-semibold text-primary transition hover:bg-primary/5 sm:inline-flex"
               >
                 Sign in
               </Link>
             )}
             <Link
               to={cta.to}
-              className="inline-flex items-center gap-2 rounded-full bg-[#1a9b61] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#168453] sm:px-5"
+              className="inline-flex items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition hover:bg-primary/90 sm:px-5"
             >
               {signedIn ? "Open app" : "Get started"}
               <ArrowRight className="size-4" aria-hidden />
@@ -338,18 +338,16 @@ function Landing() {
         <section className="relative isolate mx-auto grid grid-cols-1 max-w-7xl items-center gap-2 px-5 pb-16 pt-8 sm:px-8 md:min-h-[650px] md:grid-cols-[1.05fr_0.95fr] md:gap-6 md:pb-20 md:pt-10">
           <div
             aria-hidden
-            className="absolute inset-x-0 top-0 -z-10 h-[560px] bg-[radial-gradient(ellipse_at_18%_22%,rgba(26,155,97,0.12),transparent_55%),radial-gradient(ellipse_at_90%_35%,rgba(236,185,76,0.18),transparent_38%)]"
+            className="absolute inset-x-0 top-0 -z-10 h-[560px] bg-[radial-gradient(ellipse_at_18%_22%,color-mix(in_oklab,var(--primary)_12%,transparent),transparent_55%),radial-gradient(ellipse_at_90%_35%,color-mix(in_oklab,var(--accent)_18%,transparent),transparent_38%)]"
           />
           <div className="min-w-0 max-w-2xl py-8 text-center md:text-left">
-            <p className="mx-auto inline-flex items-center gap-2 rounded-full border border-[#174b39]/15 bg-white/80 px-4 py-2 text-sm font-semibold text-[#174b39] shadow-sm dark:bg-card dark:text-foreground md:mx-0">
-              <span className="size-2 rounded-full bg-[#1a9b61]" aria-hidden />
+            <p className="mx-auto inline-flex items-center gap-2 rounded-full border border-primary/15 bg-card/80 px-4 py-2 text-sm font-semibold text-primary shadow-sm md:mx-0">
+              <span className="size-2 rounded-full bg-primary" aria-hidden />
               Made for Abaji and its wards
             </p>
-            <h1 className="mt-6 font-display text-4xl font-extrabold leading-[1.08] tracking-tight text-[#173c2e] dark:text-foreground sm:text-5xl md:text-6xl lg:text-7xl">
+            <h1 className="mt-6 font-display text-4xl font-extrabold leading-[1.08] tracking-tight text-foreground sm:text-5xl md:text-6xl lg:text-7xl">
               Your people.
-              <span className="block text-[#168453] dark:text-emerald-400">
-                Your place. Connected.
-              </span>
+              <span className="block text-primary">Your place. Connected.</span>
             </h1>
             <p className="mx-auto mt-6 max-w-xl text-base leading-7 text-muted-foreground sm:text-lg md:mx-0">
               Talk with neighbours, find trusted local services, shop nearby and stay close to what
@@ -358,18 +356,18 @@ function Landing() {
             <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row md:justify-start">
               <Link
                 to={cta.to}
-                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-[#1a9b61] px-7 font-semibold text-white shadow-[0_12px_30px_-12px_rgba(26,155,97,0.7)] transition hover:-translate-y-0.5 hover:bg-[#168453]"
+                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-primary px-7 font-semibold text-primary-foreground shadow-elegant transition hover:-translate-y-0.5 hover:bg-primary/90"
               >
                 {cta.label}
                 <ArrowRight className="size-4" aria-hidden />
               </Link>
               {installButton(
-                "inline-flex min-h-12 items-center justify-center gap-2 rounded-full border border-[#174b39]/20 bg-white/80 px-7 font-semibold text-[#174b39] transition hover:border-[#174b39]/40 hover:bg-white dark:bg-card dark:text-foreground",
+                "inline-flex min-h-12 items-center justify-center gap-2 rounded-full border border-primary/20 bg-card/80 px-7 font-semibold text-primary transition hover:border-primary/40 hover:bg-card",
               )}
             </div>
             <div className="mt-8 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs font-medium text-muted-foreground md:justify-start">
               <span className="inline-flex items-center gap-2">
-                <span className="size-2 rounded-full bg-[#1a9b61]" />
+                <span className="size-2 rounded-full bg-primary" />
                 Built for local life
               </span>
               <span className="inline-flex items-center gap-2">
@@ -377,7 +375,7 @@ function Landing() {
                 Sign in with email
               </span>
               <span className="inline-flex items-center gap-2">
-                <ShieldCheck className="size-4 text-[#168453]" aria-hidden />
+                <ShieldCheck className="size-4 text-primary" aria-hidden />
                 Your community, at a glance
               </span>
             </div>
@@ -385,7 +383,7 @@ function Landing() {
           <ProductPreview />
         </section>
 
-        <section className="border-y border-[#e7e8df] bg-white/70 dark:border-border dark:bg-card/70">
+        <section className="border-y border-border bg-card/70">
           <div className="mx-auto grid max-w-7xl gap-5 px-5 py-6 sm:grid-cols-3 sm:px-8">
             {[
               ["Talk", "People, groups and local channels"],
@@ -396,7 +394,7 @@ function Landing() {
                 key={title}
                 className="flex items-center justify-center gap-3 py-2 sm:justify-start"
               >
-                <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-[#e3f3e8] text-[#168453]">
+                <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-accent/35 text-primary">
                   {index === 0 ? (
                     <MessageCircle className="size-5" aria-hidden />
                   ) : index === 1 ? (
@@ -430,16 +428,16 @@ function Landing() {
             {FEATURES.map(({ icon: Icon, title, text, to, label }) => (
               <article
                 key={title}
-                className="group flex flex-col rounded-3xl border border-border/80 bg-card p-6 shadow-sm transition duration-200 hover:-translate-y-1 hover:border-[#1a9b61]/30 hover:shadow-lg"
+                className="group flex flex-col rounded-3xl border border-border/80 bg-card p-6 shadow-sm transition duration-200 hover:-translate-y-1 hover:border-primary/30 hover:shadow-lg"
               >
-                <span className="grid size-12 place-items-center rounded-2xl bg-[#e3f3e8] text-[#168453] ring-1 ring-[#1a9b61]/10 transition group-hover:bg-[#1a9b61] group-hover:text-white">
+                <span className="grid size-12 place-items-center rounded-2xl bg-primary/10 text-primary ring-1 ring-primary/10 transition group-hover:bg-primary group-hover:text-primary-foreground">
                   <Icon className="size-5" aria-hidden />
                 </span>
                 <h3 className="mt-5 font-display text-lg font-bold">{title}</h3>
                 <p className="mt-2 flex-1 text-sm leading-6 text-muted-foreground">{text}</p>
                 <Link
                   to={to}
-                  className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-[#168453] dark:text-emerald-400"
+                  className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-primary"
                 >
                   {label}
                   <ArrowRight className="size-4 transition group-hover:translate-x-1" aria-hidden />
@@ -451,50 +449,50 @@ function Landing() {
 
         <section
           id="install-guide"
-          className="scroll-mt-24 bg-[#174b39] px-5 py-16 text-white sm:px-8 sm:py-20"
+          className="scroll-mt-24 bg-header px-5 py-16 text-header-foreground sm:px-8 sm:py-20"
         >
           <div
             id="install"
             className="mx-auto grid max-w-7xl gap-10 md:grid-cols-[1fr_0.85fr] md:items-center"
           >
             <div>
-              <p className="text-sm font-bold uppercase tracking-[0.18em] text-emerald-200">
+              <p className="text-sm font-bold uppercase tracking-[0.18em] text-accent">
                 Take your community with you
               </p>
               <h2 className="mt-3 max-w-xl font-display text-3xl font-extrabold tracking-tight sm:text-5xl">
                 Abaji Connect, right on your home screen.
               </h2>
-              <p className="mt-5 max-w-xl leading-7 text-white/75">
+              <p className="mt-5 max-w-xl leading-7 text-header-foreground/75">
                 Install the web app from your browser for quick access on your phone or computer. No
                 app-store account or separate APK download is needed.
               </p>
               <div className="mt-7">
                 {installButton(
-                  "inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-white px-7 font-semibold text-[#174b39] transition hover:bg-emerald-50",
+                  "inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-header-foreground px-7 font-semibold text-header transition hover:bg-header-foreground/90",
                 )}
               </div>
-              <p className="mt-4 max-w-xl text-sm text-white/70" aria-live="polite">
+              <p className="mt-4 max-w-xl text-sm text-header-foreground/70" aria-live="polite">
                 {installMessage}
               </p>
             </div>
-            <div className="rounded-3xl border border-white/15 bg-white/10 p-6 sm:p-8">
+            <div className="rounded-3xl border border-header-foreground/15 bg-header-foreground/10 p-6 sm:p-8">
               <h3 className="font-display text-xl font-bold">Install in a few taps</h3>
               <ol className="mt-5 space-y-4 text-sm leading-6 text-white/80">
                 <li className="flex gap-3">
-                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-white/15 font-bold text-white">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-header-foreground/15 font-bold text-header-foreground">
                     1
                   </span>
                   Open this page in your phone’s browser.
                 </li>
                 <li className="flex gap-3">
-                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-white/15 font-bold text-white">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-header-foreground/15 font-bold text-header-foreground">
                     2
                   </span>
                   Choose Install app from the browser menu. On iPhone or iPad, tap Share, then Add
                   to Home Screen.
                 </li>
                 <li className="flex gap-3">
-                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-white/15 font-bold text-white">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-header-foreground/15 font-bold text-header-foreground">
                     3
                   </span>
                   Open Abaji Connect from your home screen.
