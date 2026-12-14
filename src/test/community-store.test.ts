@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WARDS } from "@/lib/abaji-data";
+
+describe("community wards", () => {
+  it("includes Northeast and Southeast", () => {
+    expect(WARDS).toContain("Northeast");
+    expect(WARDS).toContain("Southeast");
+  });
+});
+
 const {
   deleteMessageAction,
   editMessageAction,

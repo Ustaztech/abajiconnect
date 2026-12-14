@@ -81,7 +81,7 @@ function Profile() {
       })
       .catch((error: unknown) => {
         if (active) {
-          setErr(error instanceof Error ? error.message : "Could not load privacy settings.");
+          setErr(error instanceof Error ? error.message : "Couldn't load your privacy choices.");
           setPrivacyLoaded(true);
         }
       });
@@ -146,7 +146,7 @@ function Profile() {
       await savePrivacySettings(privacy);
       setPrivacySaved(true);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Couldn't save your privacy settings.");
+      setErr(error instanceof Error ? error.message : "Couldn't save your privacy choices.");
     } finally {
       setPrivacyBusy(false);
     }
@@ -225,8 +225,7 @@ function Profile() {
               {uploading ? "Uploading…" : "Change profile photo"}
             </Button>
             <p className="max-w-sm text-sm text-muted-foreground">
-              Your photo appears on your profile and in Status. Visibility follows your profile
-              photo privacy setting.
+              Your photo appears on your profile and beside your updates. You choose who can see it.
             </p>
             <p className="mt-1 max-w-full break-all text-sm font-medium text-foreground/80">
               {account ? account.email : ""}
@@ -260,7 +259,7 @@ function Profile() {
             />
           </label>
           <label className="block space-y-1.5 text-sm font-medium">
-            Ward / neighbourhood
+            Neighbourhood
             <select
               value={p.ward}
               onChange={(e) => change("ward", e.target.value)}
@@ -273,7 +272,7 @@ function Profile() {
             </select>
           </label>
           <label className="block space-y-1.5 text-sm font-medium">
-            Business category (optional)
+            What kind of business? (optional)
             <input
               maxLength={60}
               value={p.business}
@@ -334,14 +333,14 @@ function Profile() {
             onClick={() => void savePrivacy()}
             className="w-full rounded-full"
           >
-            {privacyBusy ? "Saving privacy…" : privacySaved ? "Privacy saved" : "Save privacy"}
+            {privacyBusy ? "Saving…" : privacySaved ? "Choices saved" : "Save choices"}
           </Button>
         </section>
         <section className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
           <div>
             <h2 className="font-display text-lg font-semibold">Account</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Manage your sign-in, appearance and account access.
+              Manage your password, appearance and account.
             </p>
           </div>
           <Button asChild type="button" variant="outline" className="min-h-11 w-full rounded-full">
@@ -359,7 +358,7 @@ function Profile() {
             <Button asChild variant="outline" size="lg" className="min-h-12 w-full rounded-full">
               <Link to="/admin">
                 <Shield />
-                Admin panel
+                Community tools
               </Link>
             </Button>
           )}

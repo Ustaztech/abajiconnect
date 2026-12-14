@@ -199,7 +199,7 @@ function Body({ m }: { m: Message }) {
     <div className="w-60 overflow-hidden rounded-lg border bg-card text-card-foreground">
       <div className="flex items-center gap-2 bg-primary/10 px-3 py-2 text-xs font-semibold text-primary">
         <ShoppingBag className="size-4" aria-hidden />
-        Order enquiry
+        Product question
       </div>
       <div className="p-3">
         <p className="font-semibold">{b.name}</p>

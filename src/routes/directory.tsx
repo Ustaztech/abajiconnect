@@ -176,7 +176,7 @@ function Directory() {
           role="alert"
           className="mx-4 mb-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
         >
-          Shared directory data could not load: {workspace.error}
+          The directory couldn't load: {workspace.error}
         </p>
       )}
       {avatarError && (
@@ -184,12 +184,11 @@ function Directory() {
           role="alert"
           className="mx-4 mb-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
         >
-          Profile photos could not load: {avatarError}
+          Some profile photos couldn't be shown: {avatarError}
         </p>
       )}
       <p className="px-4 pb-3 text-xs text-muted-foreground">
-        Verified listings have been reviewed by a community administrator. This is not a guarantee
-        of work quality.
+        The Abaji Connect team has reviewed these listings. This isn't a guarantee of work quality.
       </p>
       <div className="flex flex-wrap gap-2 px-3">
         <input
@@ -301,7 +300,7 @@ function Directory() {
             <p className="text-sm text-muted-foreground">
               {workspace.artisans.length
                 ? "No professionals match."
-                : "No local professionals have added a listing yet."}
+                : "No professionals have added a listing yet."}
             </p>
             {ownerId && (
               <Button className="mt-4 rounded-full" onClick={() => setOpen(true)}>
@@ -316,8 +315,8 @@ function Directory() {
           <DialogHeader>
             <DialogTitle>Add a directory listing</DialogTitle>
             <DialogDescription>
-              Listings are reviewed by an administrator before appearing publicly. An “Admin
-              checked” badge is not a guarantee of work quality.
+              We check listings before showing them to everyone. A “Reviewed” label isn't a
+              guarantee of work quality.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={submit} className="max-h-[70dvh] space-y-4 overflow-y-auto">

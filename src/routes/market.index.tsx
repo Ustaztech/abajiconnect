@@ -21,7 +21,7 @@ export const Route = createFileRoute("/market/")({
       { title: "Market — Abaji Connect" },
       {
         name: "description",
-        content: "Browse community businesses and local catalogs in Abaji.",
+        content: "Browse community businesses and products in Abaji.",
       },
       { property: "og:title", content: "Abaji Market" },
       { property: "og:description", content: "Browse local businesses in Abaji." },
@@ -89,7 +89,7 @@ function Market() {
           role="alert"
           className="mx-4 mt-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
         >
-          Shared market data could not load: {workspace.error}
+          The market couldn't load: {workspace.error}
         </p>
       )}
       <ul className="space-y-3 p-3">
@@ -114,8 +114,8 @@ function Market() {
                   {business.category} · {business.ward}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {business.verified ? <VerifiedBadge /> : "Awaiting review"} ·{" "}
-                  {business.items.length} catalog items
+                  {business.verified ? <VerifiedBadge /> : "Under review"} · {business.items.length}{" "}
+                  products
                 </p>
               </div>
             </Link>
@@ -125,7 +125,7 @@ function Market() {
           <li className="rounded-2xl border border-dashed p-8 text-center">
             <h2 className="font-semibold">No businesses listed yet</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Create a listing and add products to keep a local catalog on this device.
+              Add your business and products so neighbours can find you.
             </p>
             {ownerId ? (
               <Button className="mt-4 rounded-full" onClick={() => setOpen(true)}>
@@ -148,8 +148,8 @@ function Market() {
           <DialogHeader>
             <DialogTitle>List a business</DialogTitle>
             <DialogDescription>
-              Listings are reviewed by an administrator before public display. Add a phone number
-              only if you want visitors to contact you directly.
+              We check business listings before showing them to everyone. Add a phone number only if
+              you want customers to contact you.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={submit} className="max-h-[70dvh] space-y-4 overflow-y-auto">
@@ -199,7 +199,7 @@ function Market() {
               />
             </label>
             <label className="block text-sm font-medium">
-              Public seller phone (optional)
+              Phone number customers can call (optional)
               <input
                 type="tel"
                 maxLength={32}

@@ -55,7 +55,7 @@ export function VoiceRecorder({
         const reader = new FileReader();
         reader.onload = () => {
           if (typeof reader.result !== "string") {
-            setErr("Could not prepare this voice note for local storage.");
+            setErr("Couldn't prepare this voice note. Please try again.");
             return;
           }
           onDone({
@@ -64,7 +64,7 @@ export function VoiceRecorder({
             url: reader.result,
           });
         };
-        reader.onerror = () => setErr("Could not prepare this voice note for local storage.");
+        reader.onerror = () => setErr("Couldn't prepare this voice note. Please try again.");
         reader.readAsDataURL(new Blob(chunks, { type: mr.mimeType || "audio/webm" }));
       };
       mr.start();
@@ -73,7 +73,7 @@ export function VoiceRecorder({
       setSecs(0);
       setRec(true);
     } catch {
-      setErr("Microphone access was blocked.");
+      setErr("Allow microphone access in your browser settings, then try again.");
     }
   }
   const peaksRef = useRef<number[]>([]);
@@ -220,17 +220,17 @@ export function StatusVoiceRecorder({
         setRecording(false);
         onRecordingChange(false);
         if (current.tooLarge) {
-          setError("Voice status must be smaller than 10 MB.");
+          setError("Keep your voice update under 10 MB.");
           return;
         }
         const type = recorder.mimeType.split(";")[0]?.toLowerCase();
         if (type !== "audio/webm" && type !== "audio/ogg" && type !== "audio/mp4") {
-          setError("This browser's recording format is not supported. Try another browser.");
+          setError("This recording can't be used here. Try another browser or device.");
           return;
         }
         const blob = new Blob(chunks, { type });
         if (!blob.size) {
-          setError("The voice recording is empty. Please record it again.");
+          setError("No sound was recorded. Please try again.");
           return;
         }
         onRecordedRef.current({
@@ -245,7 +245,7 @@ export function StatusVoiceRecorder({
       onRecordingChange(true);
     } catch (reason) {
       stream?.getTracks().forEach((track) => track.stop());
-      setError(reason instanceof Error ? reason.message : "Could not start microphone recording.");
+      setError("Couldn't start recording. Check microphone access and try again.");
     }
   };
 

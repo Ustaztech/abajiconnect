@@ -6,6 +6,8 @@ export const WARDS = [
   "Nuku",
   "Rimba/Ebagi",
   "Yaba",
+  "Northeast",
+  "Southeast",
 ] as const;
 
 export type Ward = (typeof WARDS)[number];

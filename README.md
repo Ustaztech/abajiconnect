@@ -41,7 +41,7 @@ Uploads use the signed-in account and storage access rules. Profile photos are J
 
 The signed-in `/admin` page is available to members with administrator or moderator access. Administrators can promote or demote members, restore deactivated accounts, review listings and reports, manage emergency contacts, and send individual emails. Deactivation blocks sign-in but keeps the account and its content so an administrator can restore it later. The primary administrator cannot be deactivated or demoted.
 
-Approved businesses and artisans display a Verified badge. It confirms that a community administrator reviewed the listing; it does not guarantee service quality. New members receive a welcome email, and business and artisan owners receive an email after a listing decision. The Email section can send a delivery check to the primary administrator or an individual message to one recipient. Set `RESEND_FROM_EMAIL` to the exact verified sender address on `abajiconnect.name.ng`, and keep `RESEND_API_KEY` on the server. `PUBLIC_APP_URL` should be the public app address. Deactivating accounts also requires the server-only `SUPABASE_SERVICE_ROLE_KEY`; never expose it in browser settings or client code. Group emails are unavailable until members can choose to receive them and unsubscribe.
+Approved businesses and artisans display a Verified badge. It confirms that a community administrator reviewed the listing; it does not guarantee service quality. New members receive a welcome email, and business and artisan owners receive an email after a listing decision. The Email section can send a delivery check to the primary administrator or an individual message to one recipient. Set `RESEND_FROM_EMAIL` to an address on the domain verified in Resend, for example `no-reply@www.abajiconnect.name.ng`, and keep `RESEND_API_KEY` on the server. If Resend reports that another domain is unverified, update `RESEND_FROM_EMAIL` in Render → Environment and redeploy. `PUBLIC_APP_URL` should be the public app address. Deactivating accounts also requires the server-only `SUPABASE_SERVICE_ROLE_KEY`; never expose it in browser settings or client code. Group emails are unavailable until members can choose to receive them and unsubscribe.
 
 Password reset emails use the account provider. Add the production `/reset-password` address to its allowed redirect URLs. Members can choose who sees their profile photo and status, and who can start a direct chat. “People I’ve chatted with” means people already in a direct chat.
 
@@ -56,16 +56,16 @@ If configuring a Web Service manually, use the **Node** runtime and set:
 
 In the Render service's **Environment** settings, add `NITRO_PRESET` with value `node-server` so the production build targets Render's Node runtime. Also configure:
 
-| Key                             | Value                                                   |
-| ------------------------------- | ------------------------------------------------------- |
-| `VITE_SUPABASE_URL`             | Your Supabase project URL                               |
-| `VITE_SUPABASE_PUBLISHABLE_KEY` | Your Supabase publishable key                           |
-| `SUPABASE_URL`                  | The same Supabase project URL, for server functions     |
-| `SUPABASE_PUBLISHABLE_KEY`      | The same publishable key, for server functions          |
-| `SUPABASE_SERVICE_ROLE_KEY`     | Server-only key used to deactivate or restore accounts  |
-| `PUBLIC_APP_URL`                | Public app origin used in email links and test messages |
-| `RESEND_API_KEY`                | Resend API key; server-only secret                      |
-| `RESEND_FROM_EMAIL`             | Exact verified sender address on `abajiconnect.name.ng` |
+| Key                             | Value                                                                                           |
+| ------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `VITE_SUPABASE_URL`             | Your Supabase project URL                                                                       |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Your Supabase publishable key                                                                   |
+| `SUPABASE_URL`                  | The same Supabase project URL, for server functions                                             |
+| `SUPABASE_PUBLISHABLE_KEY`      | The same publishable key, for server functions                                                  |
+| `SUPABASE_SERVICE_ROLE_KEY`     | Server-only key used to deactivate or restore accounts                                          |
+| `PUBLIC_APP_URL`                | Public app origin used in email links and test messages                                         |
+| `RESEND_API_KEY`                | Resend API key; server-only secret                                                              |
+| `RESEND_FROM_EMAIL`             | Sender address on the exact domain verified in Resend, e.g. `no-reply@www.abajiconnect.name.ng` |
 
 `DATABASE_URL` is only needed when running Drizzle migration tooling; it is not required by the app at runtime.
 

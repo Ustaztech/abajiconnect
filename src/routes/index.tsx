@@ -3,6 +3,7 @@ import {
   ArrowRight,
   BookUser,
   CircleDot,
+  Download,
   MapPin,
   MessageCircle,
   Moon,
@@ -13,6 +14,11 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAccount } from "@/lib/account";
+
+type BeforeInstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+};
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -57,7 +63,7 @@ const FEATURES = [
   {
     icon: CircleDot,
     title: "Keep up with your community",
-    text: "See timely updates from neighbours and approved community posters.",
+    text: "See timely updates from neighbours and community notices.",
     to: "/updates" as const,
     label: "See updates",
   },
@@ -89,21 +95,21 @@ const PREVIEW_CHATS = [
 
 function ProductPreview() {
   return (
-    <div className="landing-3d-scene relative mx-auto w-full max-w-[470px] px-3 py-8 sm:px-8">
+    <div className="landing-3d-scene relative mx-auto w-full min-w-0 max-w-[470px] px-3 py-8 sm:px-8">
       <div aria-hidden className="absolute inset-8 rounded-full bg-accent/20 blur-3xl" />
       <div className="landing-3d-device">
         <div className="relative overflow-hidden rounded-[2rem] border border-white/60 bg-card shadow-[0_35px_90px_-35px_rgba(27,54,104,0.42)]">
-          <div className="flex items-center justify-between bg-header px-5 py-5 text-header-foreground">
+          <div className="flex items-center justify-between bg-[#174b39] px-5 py-5 text-white">
             <div className="flex items-center gap-3">
-              <span className="grid size-10 place-items-center rounded-2xl bg-accent text-accent-foreground">
+              <span className="grid size-10 place-items-center rounded-2xl bg-white/15 text-white">
                 <MessageCircle className="size-5" aria-hidden />
               </span>
               <div>
                 <p className="font-display font-bold">Abaji Connect</p>
-                <p className="text-xs text-header-foreground/70">Your neighbourhood, together</p>
+                <p className="text-xs text-white/70">Your neighbourhood, together</p>
               </div>
             </div>
-            <span className="rounded-full border border-white/20 px-3 py-1 text-xs">
+            <span className="rounded-full border border-white/20 px-3 py-1 text-xs text-white/90">
               Abaji, FCT
             </span>
           </div>
@@ -190,14 +196,64 @@ function ProductPreview() {
 function Landing() {
   const account = useAccount();
   const [dark, setDark] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [installMessage, setInstallMessage] = useState("");
   const signedIn = Boolean(account && account.name);
   const cta = signedIn
     ? { to: "/chats" as const, label: "Open my chats" }
-    : { to: "/welcome" as const, label: "Join your community" };
+    : { to: "/welcome" as const, label: "Join Abaji Connect" };
 
   useEffect(() => {
     setDark(document.documentElement.classList.contains("dark"));
+
+    const handleInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as BeforeInstallPromptEvent);
+    };
+    const handleInstalled = () => {
+      setInstallPrompt(null);
+      setInstallMessage("Abaji Connect has been added to your device.");
+    };
+
+    window.addEventListener("beforeinstallprompt", handleInstallPrompt);
+    window.addEventListener("appinstalled", handleInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handleInstallPrompt);
+      window.removeEventListener("appinstalled", handleInstalled);
+    };
   }, []);
+
+  const installApp = async () => {
+    if (!installPrompt) {
+      setInstallMessage(
+        "Use your browser menu to install this app. On iPhone or iPad, tap Share, then Add to Home Screen.",
+      );
+      document.getElementById("install-guide")?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      setInstallMessage(
+        choice.outcome === "accepted"
+          ? "Abaji Connect is being added to your device."
+          : "Install was canceled. You can try again whenever you are ready.",
+      );
+      setInstallPrompt(null);
+    } catch {
+      setInstallMessage(
+        "Your browser could not open the install prompt. Use the browser menu to install this app.",
+      );
+    }
+  };
+
+  const installButton = (className: string) => (
+    <button type="button" onClick={installApp} aria-controls="install-guide" className={className}>
+      <Download className="size-4" aria-hidden />
+      Install app
+    </button>
+  );
 
   const toggleColorMode = () => {
     const nextDark = !dark;
@@ -207,123 +263,129 @@ function Landing() {
   };
 
   return (
-    <div className="min-h-dvh overflow-x-hidden bg-background">
-      <header className="relative z-10 mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
-        <Link to="/" className="flex items-center gap-3">
-          <img
-            src="/favicon.svg"
-            alt=""
-            width={40}
-            height={40}
-            className="size-10 rounded-2xl shadow-sm"
-          />
-          <span className="font-display text-lg font-extrabold tracking-tight">Abaji Connect</span>
-        </Link>
-        <nav aria-label="Public navigation" className="hidden items-center gap-7 md:flex">
-          <Link
-            to="/directory"
-            className="text-sm font-medium text-muted-foreground hover:text-primary"
-          >
-            Directory
+    <div className="min-h-dvh overflow-x-hidden bg-[#faf9f4] text-[#18372d] dark:bg-background dark:text-foreground">
+      <header className="sticky top-0 z-30 border-b border-[#e7e8df] bg-[#faf9f4]/90 backdrop-blur-xl dark:border-border dark:bg-background/90">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
+          <Link to="/" className="flex items-center gap-3">
+            <img
+              src="/favicon.svg"
+              alt=""
+              width={40}
+              height={40}
+              className="size-10 rounded-2xl shadow-sm"
+            />
+            <span className="font-display text-lg font-extrabold tracking-tight text-[#174b39] dark:text-foreground">
+              Abaji Connect
+            </span>
           </Link>
-          <Link
-            to="/market"
-            className="text-sm font-medium text-muted-foreground hover:text-primary"
-          >
-            Local market
-          </Link>
-          <Link
-            to="/updates"
-            className="text-sm font-medium text-muted-foreground hover:text-primary"
-          >
-            Community updates
-          </Link>
-        </nav>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={toggleColorMode}
-            aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
-            aria-pressed={dark}
-            className="inline-flex size-10 items-center justify-center rounded-full border border-border bg-card/80 text-foreground transition hover:border-primary/40 hover:bg-card"
-          >
-            {dark ? (
-              <Sun className="size-4" aria-hidden />
-            ) : (
-              <Moon className="size-4" aria-hidden />
+          <nav aria-label="Public navigation" className="hidden items-center gap-7 md:flex">
+            <Link
+              to="/directory"
+              className="text-sm font-medium text-muted-foreground transition hover:text-[#168453]"
+            >
+              Directory
+            </Link>
+            <Link
+              to="/market"
+              className="text-sm font-medium text-muted-foreground transition hover:text-[#168453]"
+            >
+              Local market
+            </Link>
+            <Link
+              to="/updates"
+              className="text-sm font-medium text-muted-foreground transition hover:text-[#168453]"
+            >
+              Community updates
+            </Link>
+          </nav>
+          <div className="flex items-center gap-2">
+            {installButton(
+              "hidden min-h-10 items-center gap-2 rounded-full border border-[#174b39]/20 bg-white px-4 text-sm font-semibold text-[#174b39] transition hover:border-[#174b39]/40 hover:bg-[#f1f5ef] dark:bg-card dark:text-foreground sm:inline-flex",
             )}
-          </button>
-          {!signedIn && (
+            <button
+              type="button"
+              onClick={toggleColorMode}
+              aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+              aria-pressed={dark}
+              className="inline-flex size-10 items-center justify-center rounded-full border border-border bg-card/80 text-foreground transition hover:border-primary/40 hover:bg-card"
+            >
+              {dark ? (
+                <Sun className="size-4" aria-hidden />
+              ) : (
+                <Moon className="size-4" aria-hidden />
+              )}
+            </button>
+            {!signedIn && (
+              <Link
+                to={cta.to}
+                className="hidden rounded-full px-4 py-2.5 text-sm font-semibold text-[#174b39] transition hover:bg-[#174b39]/5 dark:text-foreground sm:inline-flex"
+              >
+                Sign in
+              </Link>
+            )}
             <Link
               to={cta.to}
-              className="hidden rounded-full px-4 py-2.5 text-sm font-semibold text-primary transition hover:bg-primary/5 sm:inline-flex"
+              className="inline-flex items-center gap-2 rounded-full bg-[#1a9b61] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#168453] sm:px-5"
             >
-              Sign in
+              {signedIn ? "Open app" : "Get started"}
+              <ArrowRight className="size-4" aria-hidden />
             </Link>
-          )}
-          <Link
-            to={cta.to}
-            className="inline-flex items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition hover:bg-primary/90 sm:px-5"
-          >
-            {signedIn ? "Open app" : "Get started"}
-            <ArrowRight className="size-4" aria-hidden />
-          </Link>
+          </div>
         </div>
       </header>
 
       <main>
-        <section className="relative isolate mx-auto grid max-w-7xl items-center gap-2 px-5 pb-16 pt-8 sm:px-8 md:min-h-[620px] md:grid-cols-[1.05fr_0.95fr] md:gap-6 md:pb-20 md:pt-10">
+        <section className="relative isolate mx-auto grid grid-cols-1 max-w-7xl items-center gap-2 px-5 pb-16 pt-8 sm:px-8 md:min-h-[650px] md:grid-cols-[1.05fr_0.95fr] md:gap-6 md:pb-20 md:pt-10">
           <div
             aria-hidden
-            className="absolute inset-x-0 top-0 -z-10 h-[520px] bg-[radial-gradient(ellipse_at_22%_18%,color-mix(in_oklab,var(--primary)_10%,transparent),transparent_56%),radial-gradient(ellipse_at_86%_22%,color-mix(in_oklab,var(--accent)_18%,transparent),transparent_36%)]"
+            className="absolute inset-x-0 top-0 -z-10 h-[560px] bg-[radial-gradient(ellipse_at_18%_22%,rgba(26,155,97,0.12),transparent_55%),radial-gradient(ellipse_at_90%_35%,rgba(236,185,76,0.18),transparent_38%)]"
           />
-          <div className="max-w-2xl py-8 text-center md:text-left">
-            <p className="mx-auto inline-flex items-center gap-2 rounded-full border border-primary/15 bg-card/80 px-4 py-2 text-sm font-semibold text-primary shadow-sm md:mx-0">
-              <MapPin className="size-4" aria-hidden />
-              Made for Abaji, FCT
+          <div className="min-w-0 max-w-2xl py-8 text-center md:text-left">
+            <p className="mx-auto inline-flex items-center gap-2 rounded-full border border-[#174b39]/15 bg-white/80 px-4 py-2 text-sm font-semibold text-[#174b39] shadow-sm dark:bg-card dark:text-foreground md:mx-0">
+              <span className="size-2 rounded-full bg-[#1a9b61]" aria-hidden />
+              Made for Abaji and its wards
             </p>
-            <h1 className="mt-6 font-display text-4xl font-extrabold leading-[1.08] tracking-tight sm:text-5xl md:text-6xl lg:text-7xl">
-              Your community,
-              <span className="block text-primary">closer than ever.</span>
+            <h1 className="mt-6 font-display text-4xl font-extrabold leading-[1.08] tracking-tight text-[#173c2e] dark:text-foreground sm:text-5xl md:text-6xl lg:text-7xl">
+              Your people.
+              <span className="block text-[#168453] dark:text-emerald-400">
+                Your place. Connected.
+              </span>
             </h1>
             <p className="mx-auto mt-6 max-w-xl text-base leading-7 text-muted-foreground sm:text-lg md:mx-0">
-              One welcoming place to talk with neighbours, discover local businesses, find skilled
-              people and stay up to date with what is happening around Abaji.
+              Talk with neighbours, find trusted local services, shop nearby and stay close to what
+              is happening in your community — all in one welcoming place.
             </p>
             <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row md:justify-start">
               <Link
                 to={cta.to}
-                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-primary px-7 font-semibold text-primary-foreground shadow-elegant transition hover:-translate-y-0.5 hover:bg-primary/90"
+                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-[#1a9b61] px-7 font-semibold text-white shadow-[0_12px_30px_-12px_rgba(26,155,97,0.7)] transition hover:-translate-y-0.5 hover:bg-[#168453]"
               >
                 {cta.label}
                 <ArrowRight className="size-4" aria-hidden />
               </Link>
-              <Link
-                to="/directory"
-                className="inline-flex min-h-12 items-center justify-center rounded-full border border-border bg-card/80 px-7 font-semibold transition hover:border-primary/40 hover:bg-card"
-              >
-                Browse the directory
-              </Link>
+              {installButton(
+                "inline-flex min-h-12 items-center justify-center gap-2 rounded-full border border-[#174b39]/20 bg-white/80 px-7 font-semibold text-[#174b39] transition hover:border-[#174b39]/40 hover:bg-white dark:bg-card dark:text-foreground",
+              )}
             </div>
             <div className="mt-8 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs font-medium text-muted-foreground md:justify-start">
               <span className="inline-flex items-center gap-2">
-                <span className="size-2 rounded-full bg-accent" />
-                Community first
+                <span className="size-2 rounded-full bg-[#1a9b61]" />
+                Built for local life
               </span>
               <span className="inline-flex items-center gap-2">
-                <span className="size-2 rounded-full bg-primary" />
+                <span className="size-2 rounded-full bg-[#e6b645]" />
                 Sign in with email
               </span>
               <span className="inline-flex items-center gap-2">
-                <ShieldCheck className="size-4 text-primary" aria-hidden />
-                People reviewed, not promises
+                <ShieldCheck className="size-4 text-[#168453]" aria-hidden />
+                Your community, at a glance
               </span>
             </div>
           </div>
           <ProductPreview />
         </section>
 
-        <section className="border-y border-border/70 bg-card/70">
+        <section className="border-y border-[#e7e8df] bg-white/70 dark:border-border dark:bg-card/70">
           <div className="mx-auto grid max-w-7xl gap-5 px-5 py-6 sm:grid-cols-3 sm:px-8">
             {[
               ["Talk", "People, groups and local channels"],
@@ -334,7 +396,7 @@ function Landing() {
                 key={title}
                 className="flex items-center justify-center gap-3 py-2 sm:justify-start"
               >
-                <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-accent/35 text-primary">
+                <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-[#e3f3e8] text-[#168453]">
                   {index === 0 ? (
                     <MessageCircle className="size-5" aria-hidden />
                   ) : index === 1 ? (
@@ -368,22 +430,77 @@ function Landing() {
             {FEATURES.map(({ icon: Icon, title, text, to, label }) => (
               <article
                 key={title}
-                className="group flex flex-col rounded-3xl border border-border/80 bg-card p-6 shadow-sm transition duration-200 hover:-translate-y-1 hover:border-primary/25 hover:shadow-lg"
+                className="group flex flex-col rounded-3xl border border-border/80 bg-card p-6 shadow-sm transition duration-200 hover:-translate-y-1 hover:border-[#1a9b61]/30 hover:shadow-lg"
               >
-                <span className="grid size-12 place-items-center rounded-2xl bg-primary/10 text-primary ring-1 ring-primary/10 transition group-hover:bg-primary group-hover:text-primary-foreground">
+                <span className="grid size-12 place-items-center rounded-2xl bg-[#e3f3e8] text-[#168453] ring-1 ring-[#1a9b61]/10 transition group-hover:bg-[#1a9b61] group-hover:text-white">
                   <Icon className="size-5" aria-hidden />
                 </span>
                 <h3 className="mt-5 font-display text-lg font-bold">{title}</h3>
                 <p className="mt-2 flex-1 text-sm leading-6 text-muted-foreground">{text}</p>
                 <Link
                   to={to}
-                  className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-primary"
+                  className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-[#168453] dark:text-emerald-400"
                 >
                   {label}
                   <ArrowRight className="size-4 transition group-hover:translate-x-1" aria-hidden />
                 </Link>
               </article>
             ))}
+          </div>
+        </section>
+
+        <section
+          id="install-guide"
+          className="scroll-mt-24 bg-[#174b39] px-5 py-16 text-white sm:px-8 sm:py-20"
+        >
+          <div
+            id="install"
+            className="mx-auto grid max-w-7xl gap-10 md:grid-cols-[1fr_0.85fr] md:items-center"
+          >
+            <div>
+              <p className="text-sm font-bold uppercase tracking-[0.18em] text-emerald-200">
+                Take your community with you
+              </p>
+              <h2 className="mt-3 max-w-xl font-display text-3xl font-extrabold tracking-tight sm:text-5xl">
+                Abaji Connect, right on your home screen.
+              </h2>
+              <p className="mt-5 max-w-xl leading-7 text-white/75">
+                Install the web app from your browser for quick access on your phone or computer. No
+                app-store account or separate APK download is needed.
+              </p>
+              <div className="mt-7">
+                {installButton(
+                  "inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-white px-7 font-semibold text-[#174b39] transition hover:bg-emerald-50",
+                )}
+              </div>
+              <p className="mt-4 max-w-xl text-sm text-white/70" aria-live="polite">
+                {installMessage}
+              </p>
+            </div>
+            <div className="rounded-3xl border border-white/15 bg-white/10 p-6 sm:p-8">
+              <h3 className="font-display text-xl font-bold">Install in a few taps</h3>
+              <ol className="mt-5 space-y-4 text-sm leading-6 text-white/80">
+                <li className="flex gap-3">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-white/15 font-bold text-white">
+                    1
+                  </span>
+                  Open this page in your phone’s browser.
+                </li>
+                <li className="flex gap-3">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-white/15 font-bold text-white">
+                    2
+                  </span>
+                  Choose Install app from the browser menu. On iPhone or iPad, tap Share, then Add
+                  to Home Screen.
+                </li>
+                <li className="flex gap-3">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-white/15 font-bold text-white">
+                    3
+                  </span>
+                  Open Abaji Connect from your home screen.
+                </li>
+              </ol>
+            </div>
           </div>
         </section>
       </main>

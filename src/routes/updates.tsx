@@ -100,7 +100,7 @@ function Updates() {
     setAnnouncements(
       data.map((announcement) => ({
         ...announcement,
-        publisherName: names.get(announcement.publisher_id) || "Community poster",
+        publisherName: names.get(announcement.publisher_id) || "Community team",
       })),
     );
     setAnnouncementError("");
@@ -118,7 +118,7 @@ function Updates() {
     void loadAnnouncements().catch((reason: unknown) => {
       if (active) {
         setAnnouncementError(
-          reason instanceof Error ? reason.message : "Could not load community announcements.",
+          reason instanceof Error ? reason.message : "Couldn't load community notices.",
         );
       }
     });
@@ -131,9 +131,7 @@ function Updates() {
           void loadAnnouncements().catch((reason: unknown) => {
             if (active) {
               setAnnouncementError(
-                reason instanceof Error
-                  ? reason.message
-                  : "Could not refresh community announcements.",
+                reason instanceof Error ? reason.message : "Couldn't refresh community notices.",
               );
             }
           });
@@ -166,7 +164,7 @@ function Updates() {
       .catch((reason: unknown) => {
         if (active) {
           setAnnouncementError(
-            reason instanceof Error ? reason.message : "Could not verify poster permissions.",
+            reason instanceof Error ? reason.message : "Couldn't check if you can post notices.",
           );
         }
       })
@@ -300,7 +298,9 @@ function Updates() {
     setAnnouncementBusy(true);
     try {
       if (!ownerId || !canPostAnnouncement) {
-        throw new Error("Only approved community posters can publish announcements.");
+        throw new Error(
+          "Your account can't post public notices yet. Ask the community team for access.",
+        );
       }
       const { error: insertError } = await supabase.from("community_announcements").insert({
         publisher_id: ownerId,
@@ -313,9 +313,7 @@ function Updates() {
       setAnnouncementBody("");
       await loadAnnouncements();
     } catch (reason) {
-      setAnnouncementError(
-        reason instanceof Error ? reason.message : "Could not publish this announcement.",
-      );
+      setAnnouncementError(reason instanceof Error ? reason.message : "Couldn't post this notice.");
     } finally {
       setAnnouncementBusy(false);
     }
@@ -325,7 +323,7 @@ function Updates() {
     if (!file) return;
     setError("");
     if (!file.type.startsWith("image/") && file.type !== "video/mp4") {
-      setError("Choose an image or MP4 video.");
+      setError("Choose a photo or video.");
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
@@ -363,7 +361,7 @@ function Updates() {
           role="alert"
           className="mx-4 mt-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
         >
-          Shared updates could not load: {workspace.error}
+          Status updates couldn't load: {workspace.error}
         </p>
       )}
       <section aria-labelledby="status-updates-title" className="space-y-3 border-b p-4">
@@ -372,20 +370,20 @@ function Updates() {
             Status
           </h2>
           <p className="text-sm text-muted-foreground">
-            Photos, videos, voice notes and text disappear after 24 hours. Your privacy settings
-            control who can see your status.
+            Photos, videos, voice notes and text disappear after 24 hours. Choose who can see your
+            updates in privacy settings.
           </p>
           <Link
             to="/profile"
             hash="privacy-settings"
             className="mt-2 inline-flex min-h-11 items-center rounded-full text-sm font-semibold text-primary underline-offset-4 hover:underline"
           >
-            Manage status privacy
+            Choose who sees my updates
           </Link>
         </div>
         {authorAvatarError && (
           <p role="status" className="text-xs text-muted-foreground">
-            Profile photos could not load: {authorAvatarError}
+            Some profile photos couldn't be shown: {authorAvatarError}
           </p>
         )}
         <button
@@ -417,7 +415,7 @@ function Updates() {
             <span className="block font-semibold">My status</span>
             <span className="block truncate text-sm text-muted-foreground">
               {ownStatus
-                ? `${ownStatus.updates.length} active status${ownStatus.updates.length === 1 ? "" : "es"} · Tap to view`
+                ? `${ownStatus.updates.length} update${ownStatus.updates.length === 1 ? "" : "s"} · Tap to view`
                 : ownerId
                   ? "Tap to add a status"
                   : "Sign in to add a status"}
@@ -427,7 +425,7 @@ function Updates() {
         {recentStatuses.length > 0 && (
           <>
             <h3 className="pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Recent updates
+              Recent statuses
             </h3>
             <ul className="divide-y">
               {recentStatuses.map((group) => {
@@ -466,7 +464,7 @@ function Updates() {
         )}
         {live.length === 0 && (
           <p className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
-            No recent statuses. Add a photo, video, voice note or text to start.
+            No recent statuses. Share a photo, video, voice note or message to get started.
           </p>
         )}
       </section>
@@ -476,7 +474,7 @@ function Updates() {
             Community notices
           </h2>
           <p className="text-sm text-muted-foreground">
-            Public announcements from accounts approved by an administrator.
+            Important notices shared by selected community members.
           </p>
         </div>
         {announcementError && (
@@ -528,8 +526,8 @@ function Updates() {
         ) : !checkingPosterRole ? (
           <p className="text-xs text-muted-foreground">
             {ownerId
-              ? "Your account is not an approved poster. Ask an administrator to review your request."
-              : "Sign in to publish a public notice. Public notices are limited to approved posters."}
+              ? "You can't post notices yet. Ask the community team to give you access."
+              : "Sign in to share a public notice. Only people chosen by the community team can post."}
           </p>
         ) : null}
         <ul className="space-y-2">
@@ -677,7 +675,7 @@ function Updates() {
             )}
             {composerMode === "voice" && (
               <div className="flex flex-col items-start gap-2 rounded-2xl border bg-card p-3">
-                <p className="text-sm font-medium">Record a voice status</p>
+                <p className="text-sm font-medium">Record a voice update</p>
                 <StatusVoiceRecorder
                   disabled={!ownerId || busy}
                   onRecordingChange={setRecordingVoice}
@@ -700,7 +698,7 @@ function Updates() {
                 className="flex min-h-20 w-full items-center justify-center gap-2 rounded-2xl border border-dashed bg-card text-sm font-medium text-muted-foreground hover:bg-muted disabled:opacity-50"
               >
                 <ImagePlus className="size-5" aria-hidden="true" />
-                Choose a photo or MP4 video
+                Choose a photo or video
               </button>
             )}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -719,7 +717,7 @@ function Updates() {
                   disabled={!ownerId || busy || recordingVoice || (!text.trim() && !media)}
                   className="min-h-11 flex-1 rounded-full sm:flex-none"
                 >
-                  {busy ? "Sharing…" : "Share status"}
+                  {busy ? "Posting…" : "Post status"}
                 </Button>
               </div>
             </div>
@@ -865,7 +863,7 @@ function Updates() {
               {error}
             </p>
           )}
-          <p className="text-center text-sm opacity-80">Status · expires after 24 hours</p>
+          <p className="text-center text-sm opacity-80">Status · disappears after 24 hours</p>
         </div>
       )}
     </AppShell>

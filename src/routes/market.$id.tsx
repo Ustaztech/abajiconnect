@@ -68,7 +68,7 @@ function BusinessPage() {
     setBusy(true);
     try {
       if (!ownerId || !business || !isOwner) {
-        throw new Error("Only the business owner can update this catalog.");
+        throw new Error("Only the business owner can change this product list.");
       }
       const amount = Number(price);
       if (!Number.isFinite(amount) || amount < 0) throw new Error("Enter a valid price.");
@@ -78,7 +78,7 @@ function BusinessPage() {
       setUnit("");
       setOpen(false);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not add this catalog item.");
+      setError(reason instanceof Error ? reason.message : "Couldn't add this product.");
     } finally {
       setBusy(false);
     }
@@ -106,8 +106,8 @@ function BusinessPage() {
       <div className="mx-auto min-h-dvh max-w-2xl bg-background p-6 md:border-x">
         <p role={workspace.error ? "alert" : undefined} className="mb-3 text-muted-foreground">
           {workspace.error
-            ? `Business data could not load: ${workspace.error}`
-            : "This business isn’t available or hasn’t been approved for public listing."}
+            ? `Business details couldn't load: ${workspace.error}`
+            : "This business isn't available yet."}
         </p>
         <Link to="/market" className="text-primary underline">
           Back to market
@@ -141,7 +141,7 @@ function BusinessPage() {
             {business.ward}
           </span>
           <span className="inline-flex items-center gap-1 text-xs opacity-90">
-            {business.verified ? <VerifiedBadge /> : "Awaiting admin review"}
+            {business.verified ? <VerifiedBadge /> : "Under review"}
           </span>
         </div>
         <div className="mt-2">
@@ -153,7 +153,7 @@ function BusinessPage() {
         </div>
       </header>
       <div className="flex items-center justify-between px-4 pb-2 pt-5">
-        <h2 className="font-semibold">Catalog</h2>
+        <h2 className="font-semibold">Products</h2>
         {isOwner && (
           <div className="flex gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => setContactOpen(true)}>
@@ -184,13 +184,13 @@ function BusinessPage() {
               className="flex items-center gap-1 rounded-full bg-primary/10 px-3 py-2 text-sm font-semibold text-primary"
             >
               <Send className="size-4" aria-hidden />
-              Save enquiry
+              Ask seller
             </button>
           </li>
         ))}
         {business.items.length === 0 && (
           <li className="px-4 py-8 text-center text-sm text-muted-foreground">
-            {isOwner ? "Your catalog is empty. Add your first item." : "This catalog is empty."}
+            {isOwner ? "No products yet. Add your first one." : "No products listed yet."}
           </li>
         )}
       </ul>
@@ -252,14 +252,12 @@ function BusinessPage() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Add catalog item</DialogTitle>
-            <DialogDescription>
-              Catalog items are shared with visitors to this approved listing.
-            </DialogDescription>
+            <DialogTitle>Add a product</DialogTitle>
+            <DialogDescription>Visitors can see the products you add here.</DialogDescription>
           </DialogHeader>
           <form onSubmit={addItem} className="space-y-4">
             <label className="block text-sm font-medium">
-              Item name
+              Product name
               <input
                 required
                 maxLength={100}
@@ -297,7 +295,7 @@ function BusinessPage() {
               </p>
             )}
             <Button type="submit" disabled={busy} className="w-full rounded-full">
-              {busy ? "Saving…" : "Add item"}
+              {busy ? "Saving…" : "Add product"}
             </Button>
           </form>
         </DialogContent>
@@ -307,13 +305,12 @@ function BusinessPage() {
           <DialogHeader>
             <DialogTitle>Seller contact details</DialogTitle>
             <DialogDescription>
-              This number is public on your approved listing and enables call and WhatsApp
-              enquiries. Leave it empty to remove it.
+              Customers can use this number to call or message you. Leave it empty to hide it.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={(event) => void saveContact(event)} className="space-y-4">
             <label className="block text-sm font-medium">
-              Public phone
+              Phone number
               <input
                 type="tel"
                 maxLength={32}
@@ -376,7 +373,7 @@ function SendItemModal({
   const send = async () => {
     try {
       if (!ownerId) throw new Error("Sign in to contact this business.");
-      if (!recipientId) throw new Error("This business does not have a shared account yet.");
+      if (!recipientId) throw new Error("The business owner hasn't joined Abaji Connect yet.");
       const contactId = await openSharedDirectChat(ownerId, recipientId);
       sendMessage(ownerId, contactId, {
         type: "product",
@@ -389,7 +386,7 @@ function SendItemModal({
       });
       await navigate({ to: "/chat/$id", params: { id: contactId } });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not save this enquiry.");
+      setError(reason instanceof Error ? reason.message : "Couldn't send your message.");
     }
   };
   return (
@@ -454,11 +451,11 @@ function SendItemModal({
               onClick={send}
               className="w-full rounded-full bg-primary py-3.5 font-semibold text-primary-foreground"
             >
-              Save enquiry · {naira(item.price * qty)}
+              Ask seller · {naira(item.price * qty)}
             </button>
           ) : (
             <Button asChild className="w-full rounded-full">
-              <Link to="/welcome">Sign in to send an in-app enquiry</Link>
+              <Link to="/welcome">Sign in to message this business</Link>
             </Button>
           )}
           {whatsappEnquiry && (

@@ -129,7 +129,7 @@ function Chats() {
       .catch((reason: unknown) => {
         if (active) {
           setAvatarError(
-            reason instanceof Error ? reason.message : "Could not load permitted profile photos.",
+            reason instanceof Error ? reason.message : "Could not load profile photos.",
           );
         }
       });
@@ -186,7 +186,7 @@ function Chats() {
     setError("");
     setSubmitting(true);
     try {
-      if (!ownerId) throw new Error("Your account is still loading. Try again in a moment.");
+      if (!ownerId) throw new Error("Your profile is still loading. Please try again.");
       const chat = await createSharedChat(ownerId, {
         name,
         ...(kind === "person" ? { email } : {}),
@@ -226,7 +226,7 @@ function Chats() {
           role="alert"
           className="mx-4 mt-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
         >
-          Shared chats could not load: {workspace.error}
+          Chats couldn't load: {workspace.error}
         </p>
       )}
       {unreadError && (
@@ -234,17 +234,17 @@ function Chats() {
           role="status"
           className="mx-4 mt-3 rounded-lg bg-warning/30 p-3 text-sm text-warning-foreground"
         >
-          Unread indicators are temporarily unavailable.
+          Unread message counts may be out of date.
         </p>
       )}
       {avatarError && (
         <p role="status" className="mx-4 mt-3 rounded-lg bg-warning/30 p-3 text-sm">
-          Profile photos could not load: {avatarError}
+          Some profile photos couldn't be shown: {avatarError}
         </p>
       )}
       {showWelcomeAnnouncement && (
         <aside
-          aria-label="Community welcome announcement"
+          aria-label="Welcome to Abaji Connect"
           className="mx-3 mt-3 rounded-2xl border border-accent/50 bg-accent/15 p-4"
         >
           <div className="flex items-start gap-3">
@@ -254,8 +254,7 @@ function Chats() {
             <div className="min-w-0 flex-1">
               <p className="font-semibold">Welcome to Abaji Connect</p>
               <p className="mt-1 text-sm leading-5 text-muted-foreground">
-                Meet neighbours, discover local businesses, and keep up with what’s happening around
-                Abaji.
+                Meet neighbours, find local businesses, and see what’s happening around Abaji.
               </p>
               <Link
                 to="/updates"
@@ -267,7 +266,7 @@ function Chats() {
             </div>
             <button
               type="button"
-              aria-label="Dismiss welcome announcement"
+              aria-label="Close welcome message"
               onClick={() => setShowWelcomeAnnouncement(false)}
               className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground transition hover:bg-background/70 hover:text-foreground"
             >
@@ -381,8 +380,8 @@ function Chats() {
           <DialogHeader>
             <DialogTitle>Create a chat</DialogTitle>
             <DialogDescription>
-              Direct chats require an existing account. For groups and channels, enter members’
-              account emails, separated by commas.
+              The person you start a private chat with must already use Abaji Connect. For groups
+              and channels, enter members’ email addresses separated by commas.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={submit} className="space-y-4">

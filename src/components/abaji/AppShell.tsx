@@ -28,7 +28,7 @@ const NAV = [
   { to: "/market", label: "Market", icon: Store },
   { to: "/directory", label: "Directory", icon: BookUser },
   { to: "/profile", label: "Profile", icon: UserRound },
-  { to: "/admin", label: "Admin panel", icon: Shield },
+  { to: "/admin", label: "Community tools", icon: Shield },
 ] as const;
 
 export function OfflineBanner() {
@@ -40,7 +40,8 @@ export function OfflineBanner() {
       className="flex items-center gap-2 bg-warning px-4 py-2 text-sm font-medium text-warning-foreground"
     >
       <WifiOff className="size-4 shrink-0" aria-hidden />
-      You're offline. Messages stay queued on this device and will sync when you're back online.
+      No internet connection. New messages will stay on this device and send when you're connected
+      again.
     </div>
   );
 }

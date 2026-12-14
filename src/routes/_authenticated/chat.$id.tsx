@@ -5,6 +5,7 @@ import {
   Info,
   LogOut,
   Palette,
+  Search,
   SendHorizontal,
   Shield,
   Store,
@@ -77,6 +78,8 @@ import {
   type Message,
   type MessageReactionEmoji,
   type MessageReply,
+  previewOf,
+  useAllMessages,
 } from "@/lib/chat-store";
 
 export const Route = createFileRoute("/_authenticated/chat/$id")({
@@ -102,7 +105,7 @@ export const Route = createFileRoute("/_authenticated/chat/$id")({
     ],
   }),
   errorComponent: () => (
-    <p className="p-6">This chat couldn’t load. Check your saved data and try again.</p>
+    <p className="p-6">This chat couldn’t open. Go back to your chats and try again.</p>
   ),
   notFoundComponent: () => (
     <p className="p-6">
@@ -123,7 +126,9 @@ function ChatPage() {
   const typing = useChatTyping(ownerId, contact.id);
   const syncError = useMessageSyncError(ownerId);
   const workspace = useWorkspace(ownerId);
+  const allMessages = useAllMessages(ownerId);
   const [text, setText] = useState("");
+  const [chatListQuery, setChatListQuery] = useState("");
   const [error, setError] = useState("");
   const [replyTo, setReplyTo] = useState<MessageReply | null>(null);
   const [messageNotice, setMessageNotice] = useState("");
@@ -250,7 +255,7 @@ function ChatPage() {
       .catch((reason: unknown) => {
         if (active) {
           setMemberAvatarError(
-            reason instanceof Error ? reason.message : "Could not load permitted profile photos.",
+            reason instanceof Error ? reason.message : "Could not load profile photos.",
           );
         }
       });
@@ -525,7 +530,7 @@ function ChatPage() {
     setError("");
     setMessageNotice("");
     try {
-      if (!navigator.clipboard) throw new Error("Clipboard access is unavailable in this browser.");
+      if (!navigator.clipboard) throw new Error("This browser can't copy messages.");
       await navigator.clipboard.writeText(message.body.text);
       setMessageNotice("Message copied.");
     } catch (reason) {
@@ -574,13 +579,78 @@ function ChatPage() {
   };
   const peerUserId = displayContact.avatarUserId;
   const peerOnline = Boolean(peerUserId && typing.onlineUsers.includes(peerUserId));
+  const desktopChats = [
+    ...workspace.chats.filter((chat) => chat.id !== displayContact.id),
+    ...(workspace.chats.some((chat) => chat.id === displayContact.id) ? [] : [displayContact]),
+  ]
+    .map((chat) => ({ chat, last: (allMessages[chat.id] ?? []).at(-1) }))
+    .filter(({ chat, last }) => {
+      const query = chatListQuery.trim().toLocaleLowerCase();
+      return (
+        !query ||
+        [chat.name, chat.ward, chat.kind, last ? previewOf(last.body) : ""].some((value) =>
+          value.toLocaleLowerCase().includes(query),
+        )
+      );
+    })
+    .sort((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0));
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-screen-xl bg-background md:border-x">
       <DesktopSidebar />
+      <aside className="hidden w-72 shrink-0 flex-col border-r bg-card lg:flex">
+        <div className="border-b px-4 py-5">
+          <h2 className="font-display text-xl font-bold">Chats</h2>
+          <label className="mt-4 flex min-h-11 items-center gap-2 rounded-xl bg-muted px-3 focus-within:ring-2 focus-within:ring-ring">
+            <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <input
+              type="search"
+              value={chatListQuery}
+              onChange={(event) => setChatListQuery(event.target.value)}
+              placeholder="Search conversations"
+              aria-label="Search conversations"
+              className="min-w-0 flex-1 bg-transparent text-sm outline-hidden"
+            />
+          </label>
+        </div>
+        <nav aria-label="Conversations" className="min-h-0 flex-1 overflow-y-auto">
+          {desktopChats.map(({ chat, last }) => (
+            <Link
+              key={chat.id}
+              to="/chat/$id"
+              params={{ id: chat.id }}
+              aria-current={chat.id === contact.id ? "page" : undefined}
+              className={`flex items-center gap-3 border-b px-4 py-3 transition-colors ${
+                chat.id === contact.id ? "bg-primary/10" : "hover:bg-muted/70"
+              }`}
+            >
+              <Avatar initials={chat.initials} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-semibold">{chat.name}</span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {last ? previewOf(last.body) : `${chat.kind} · ${chat.ward}`}
+                </span>
+              </span>
+              {last && (
+                <span className="shrink-0 text-[11px] text-muted-foreground">
+                  {new Date(last.at).toLocaleTimeString("en-NG", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </span>
+              )}
+            </Link>
+          ))}
+          {desktopChats.length === 0 && (
+            <p className="px-4 py-8 text-center text-sm text-muted-foreground">
+              No conversations match your search.
+            </p>
+          )}
+        </nav>
+      </aside>
       <div
         data-chat-theme={theme}
-        className="mx-auto flex h-dvh min-w-0 w-full max-w-5xl flex-col bg-chat md:flex-1"
+        className="flex h-dvh min-w-0 w-full flex-col bg-chat md:flex-1"
         style={{
           backgroundColor: chatBackground.color || undefined,
           backgroundImage: chatBackground.imageDataUrl
@@ -620,8 +690,8 @@ function ChatPage() {
             )}
             <div className="min-w-0 flex-1">
               <p className="truncate font-semibold">{displayContact.name}</p>
-              <p className="text-xs opacity-80">
-                {contact.kind} · {displayContact.ward}
+              <p className={`text-xs ${peerOnline ? "text-emerald-300" : "opacity-80"}`}>
+                {peerOnline ? "Online" : `${contact.kind} · ${displayContact.ward}`}
               </p>
             </div>
             {isGroupChat && (
@@ -654,7 +724,7 @@ function ChatPage() {
               <Link
                 to="/market/$id"
                 params={{ id: business.id }}
-                aria-label="View catalog"
+                aria-label="View products"
                 className="rounded-full p-2"
               >
                 <Store className="size-5" />
@@ -739,7 +809,7 @@ function ChatPage() {
                     </p>
                   )}
                   <p className="text-xs text-muted-foreground">
-                    Saved on this device for this chat. Pictures are resized before saving.
+                    Only you can see this background on this device.
                   </p>
                   {(chatBackground.color || chatBackground.imageDataUrl) && (
                     <Button
@@ -757,8 +827,7 @@ function ChatPage() {
             </Popover>
           </div>
           <p className="bg-header/80 px-4 pb-2 text-xs opacity-90">
-            Messages sync when you are connected. Messages sent offline wait on this device until
-            you reconnect.
+            If your connection drops, messages will send once it’s back.
           </p>
           <OfflineBanner />
           {typing.isTyping && (
@@ -784,7 +853,7 @@ function ChatPage() {
         </header>
         {directAvatarError && (
           <p role="status" className="bg-warning/30 px-4 py-2 text-xs">
-            Profile photo could not load: {directAvatarError}
+            Couldn't show this profile photo: {directAvatarError}
           </p>
         )}
         <div
@@ -992,7 +1061,7 @@ function ChatPage() {
                 {contact.kind === "channel" ? "Channel members" : "Group members"}
               </DialogTitle>
               <DialogDescription>
-                Owners and admins can manage access. Changes are checked by the server.
+                Only group owners and admins can make changes here.
               </DialogDescription>
             </DialogHeader>
             {membersError && (
@@ -1002,7 +1071,7 @@ function ChatPage() {
             )}
             {memberAvatarError && (
               <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-                Permitted profile photos could not load: {memberAvatarError}
+                Some profile photos couldn't be shown: {memberAvatarError}
               </p>
             )}
             {membersNotice && (
@@ -1021,7 +1090,7 @@ function ChatPage() {
                   required
                   value={inviteEmail}
                   onChange={(event) => setInviteEmail(event.target.value)}
-                  placeholder="Invite by account email"
+                  placeholder="Invite by email address"
                   disabled={memberActionBusy}
                   className="min-w-0 flex-1 rounded-lg border bg-background px-3 py-2 text-sm"
                 />
@@ -1076,7 +1145,11 @@ function ChatPage() {
                           {member.userId === ownerId ? " (you)" : ""}
                         </p>
                         <p className="text-xs capitalize text-muted-foreground">
-                          {member.role}
+                          {member.role === "owner"
+                            ? "Group owner"
+                            : member.role === "admin"
+                              ? "Group admin"
+                              : "Member"}
                           {member.ward ? ` · ${member.ward}` : ""}
                         </p>
                       </div>
@@ -1087,7 +1160,7 @@ function ChatPage() {
                             <button
                               type="button"
                               disabled={memberActionBusy}
-                              aria-label={`${member.role === "admin" ? "Remove admin role from" : "Make"} ${member.name}`}
+                              aria-label={`${member.role === "admin" ? "Remove group admin access from" : "Make"} ${member.name}`}
                               onClick={() =>
                                 void performMemberAction(
                                   "set_role",
@@ -1102,7 +1175,7 @@ function ChatPage() {
                             <button
                               type="button"
                               disabled={memberActionBusy}
-                              aria-label={`Transfer ownership to ${member.name}`}
+                              aria-label={`Make ${member.name} the group owner`}
                               onClick={() =>
                                 setPendingMemberAction({
                                   action: "transfer_ownership",
@@ -1146,7 +1219,7 @@ function ChatPage() {
             <div className="border-t pt-3">
               {currentMember?.role === "owner" ? (
                 <p className="text-xs text-muted-foreground">
-                  Transfer ownership before leaving this group or channel.
+                  Choose a new group owner before leaving.
                 </p>
               ) : (
                 <button
@@ -1177,7 +1250,7 @@ function ChatPage() {
           <DialogContent>
             <DialogHeader>
               <DialogTitle>
-                {contact.kind === "channel" ? "Channel information" : "Group information"}
+                {contact.kind === "channel" ? "Channel details" : "Group details"}
               </DialogTitle>
               <DialogDescription>
                 {displayContact.members ?? contact.members ?? 0} members · {displayContact.ward}
@@ -1195,7 +1268,7 @@ function ChatPage() {
             )}
             {membersLoading && (
               <p role="status" className="text-sm text-muted-foreground">
-                Loading group permissions…
+                Loading group settings…
               </p>
             )}
             <form onSubmit={(event) => void saveGroupProfile(event)} className="space-y-4">
@@ -1317,7 +1390,7 @@ function ChatPage() {
                 )}
                 {userProfile.ward && (
                   <div className="rounded-lg bg-muted/50 p-3">
-                    <dt className="text-xs font-medium text-muted-foreground">Ward</dt>
+                    <dt className="text-xs font-medium text-muted-foreground">Neighbourhood</dt>
                     <dd className="mt-1 text-sm">{userProfile.ward}</dd>
                   </div>
                 )}
@@ -1346,14 +1419,14 @@ function ChatPage() {
             <AlertDialogHeader>
               <AlertDialogTitle>
                 {pendingMemberAction?.action === "transfer_ownership"
-                  ? "Transfer ownership?"
+                  ? "Make this person the group owner?"
                   : pendingMemberAction?.action === "leave"
                     ? `Leave this ${contact.kind}?`
                     : "Remove this member?"}
               </AlertDialogTitle>
               <AlertDialogDescription>
                 {pendingMemberAction?.action === "transfer_ownership"
-                  ? `${pendingMemberAction.name} will become the owner, and you will become an admin.`
+                  ? `${pendingMemberAction.name} will become the group owner, and you will become a group admin.`
                   : pendingMemberAction?.action === "leave"
                     ? "You will no longer see this group or receive its messages."
                     : `${pendingMemberAction?.name} will lose access to this group's messages.`}

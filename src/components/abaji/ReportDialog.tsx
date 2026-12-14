@@ -48,7 +48,7 @@ export function ReportDialog({
         reason: reason.trim(),
       });
       if (insertError?.code === "23505") {
-        throw new Error("You already have an open report for this item.");
+        throw new Error("You've already reported this item. The community team will review it.");
       }
       if (insertError) throw insertError;
       setSent(true);
@@ -92,8 +92,8 @@ export function ReportDialog({
         <DialogHeader>
           <DialogTitle>Report {targetLabel}</DialogTitle>
           <DialogDescription>
-            Reports are reviewed by community moderators. Include enough detail to help them check
-            the issue.
+            The community team will review your report. Include enough detail to help us understand
+            what happened.
           </DialogDescription>
         </DialogHeader>
         {sent ? (
