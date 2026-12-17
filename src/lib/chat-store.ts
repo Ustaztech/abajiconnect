@@ -27,6 +27,20 @@ export type MsgBody = (
       path?: string | undefined;
     }
   | {
+      type: "video";
+      name: string;
+      size: number;
+      path: string;
+      url?: string | undefined;
+    }
+  | {
+      type: "document";
+      name: string;
+      size: number;
+      path: string;
+      url?: string | undefined;
+    }
+  | {
       type: "product";
       businessId: string;
       itemId: string;
@@ -110,6 +124,26 @@ const MessageSchema = z.object({
         url: z.string().optional(),
         caption: z.string().optional(),
         path: z.string().optional(),
+      }),
+      z.object({
+        type: z.literal("video"),
+        name: z.string().max(255),
+        size: z
+          .number()
+          .positive()
+          .max(10 * 1024 * 1024),
+        path: z.string().max(512),
+        url: z.string().optional(),
+      }),
+      z.object({
+        type: z.literal("document"),
+        name: z.string().max(255),
+        size: z
+          .number()
+          .positive()
+          .max(10 * 1024 * 1024),
+        path: z.string().max(512),
+        url: z.string().optional(),
       }),
       z.object({
         type: z.literal("product"),
@@ -210,10 +244,17 @@ function mapRemoteMessage(
 ): Message {
   const body = MessageSchema.shape.body.safeParse(row.body);
   if (!body.success) throw new Error(`Message ${row.client_id} has an invalid body.`);
-  const parsedBody =
-    row.media_path && (body.data.type === "image" || body.data.type === "voice") && !body.data.path
-      ? { ...body.data, path: row.media_path }
-      : body.data;
+  let parsedBody = body.data;
+  if (row.media_path) {
+    if (
+      parsedBody.type === "image" ||
+      parsedBody.type === "voice" ||
+      parsedBody.type === "video" ||
+      parsedBody.type === "document"
+    ) {
+      if (!parsedBody.path) parsedBody = { ...parsedBody, path: row.media_path };
+    }
+  }
   return {
     id: row.client_id,
     chatId: row.chat_id,
@@ -230,7 +271,10 @@ async function attachSignedMediaUrls(messages: Message[]) {
   const paths = [
     ...new Set(
       messages.flatMap((message) =>
-        message.body.type === "image" || message.body.type === "voice"
+        message.body.type === "image" ||
+        message.body.type === "voice" ||
+        message.body.type === "video" ||
+        message.body.type === "document"
           ? [message.body.path].filter((path): path is string => Boolean(path))
           : [],
       ),
@@ -249,7 +293,13 @@ async function attachSignedMediaUrls(messages: Message[]) {
   }
 
   return messages.map((message) => {
-    if (message.body.type !== "image" && message.body.type !== "voice") return message;
+    if (
+      message.body.type !== "image" &&
+      message.body.type !== "voice" &&
+      message.body.type !== "video" &&
+      message.body.type !== "document"
+    )
+      return message;
     const path = message.body.path;
     if (!path) return message;
     const url = signedUrls.get(path);
@@ -300,9 +350,18 @@ async function prepareRemoteMessage(ownerId: string, chatId: string, message: Me
       mediaPath: path,
     };
   }
+  if ((body.type === "video" || body.type === "document") && !body.path) {
+    throw new Error("This attachment is missing its uploaded file. Choose it again to retry.");
+  }
   return {
     body,
-    mediaPath: body.type === "image" || body.type === "voice" ? (body.path ?? null) : null,
+    mediaPath:
+      body.type === "image" ||
+      body.type === "voice" ||
+      body.type === "video" ||
+      body.type === "document"
+        ? (body.path ?? null)
+        : null,
   };
 }
 
@@ -410,7 +469,7 @@ async function flushOutbox(ownerId: string, chatId?: string) {
             chat_id: pendingChatId,
             sender_id: ownerId,
             client_id: message.id,
-            kind: message.body.type,
+            kind: message.body.type === "video" ? "document" : message.body.type,
             body: payload.body,
             media_path: payload.mediaPath,
           },
@@ -929,9 +988,81 @@ export function previewOf(body: MsgBody): string {
       return `Voice note (${body.durationSec}s)`;
     case "image":
       return "Photo";
+    case "video":
+      return `Video: ${body.name}`;
+    case "document":
+      return `Document: ${body.name}`;
     case "product":
       return `Product enquiry: ${body.name}`;
   }
+}
+
+const CHAT_MEDIA_MAX_BYTES = 10 * 1024 * 1024;
+
+export async function uploadChatAttachment(ownerId: string, chatId: string, file: File) {
+  if (!ownerId) throw new Error("Please sign in to share an attachment.");
+  if (!chatId) throw new Error("Choose a conversation first.");
+  if (typeof navigator === "undefined" || !navigator.onLine) {
+    throw new Error(
+      "Connect to the internet to upload a video or PDF. Text messages can send offline.",
+    );
+  }
+  if (file.size < 1 || file.size > CHAT_MEDIA_MAX_BYTES) {
+    throw new Error("Choose an MP4 video or PDF no larger than 10 MB.");
+  }
+
+  const suffix = file.name.toLowerCase().split(".").pop();
+  const mediaType = suffix === "pdf" ? "application/pdf" : suffix === "mp4" ? "video/mp4" : null;
+  if (
+    !mediaType ||
+    !file.name ||
+    file.name.length > 255 ||
+    (file.type && file.type !== mediaType && file.type !== "application/octet-stream")
+  ) {
+    throw new Error("Only MP4 videos and PDF documents are supported.");
+  }
+
+  const header = await new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener(
+      "load",
+      () => {
+        if (reader.result instanceof ArrayBuffer) resolve(reader.result);
+        else reject(new Error("Could not inspect this attachment."));
+      },
+      { once: true },
+    );
+    reader.addEventListener(
+      "error",
+      () => reject(reader.error ?? new Error("Could not inspect this attachment.")),
+      { once: true },
+    );
+    reader.readAsArrayBuffer(file.slice(0, mediaType === "application/pdf" ? 5 : 8));
+  });
+  const signature = new Uint8Array(header);
+  const validSignature =
+    mediaType === "application/pdf"
+      ? new TextDecoder().decode(signature) === "%PDF-"
+      : new TextDecoder().decode(signature.slice(4, 8)) === "ftyp";
+  if (!validSignature) {
+    throw new Error(
+      `This file is not a valid ${mediaType === "application/pdf" ? "PDF" : "MP4"} file.`,
+    );
+  }
+
+  const extension = mediaType === "application/pdf" ? "pdf" : "mp4";
+  const path = `${ownerId}/${chatId}/${crypto.randomUUID()}.${extension}`;
+  const { error } = await supabase.storage.from(MEDIA_BUCKET).upload(path, file, {
+    contentType: mediaType,
+    upsert: false,
+  });
+  if (error) throw new Error(`Could not upload this attachment: ${error.message}`);
+  return path;
+}
+
+export async function removeChatAttachment(path: string) {
+  const { error } = await supabase.storage.from(MEDIA_BUCKET).remove([path]);
+  if (error) throw new Error(`Could not remove the unused attachment: ${error.message}`);
 }
 
 /** Compress shared photos for local storage and low-bandwidth devices. */

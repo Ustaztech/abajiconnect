@@ -4,7 +4,7 @@ The goal is a community-first, email-account-based messaging app with familiar W
 
 ## Current foundation
 
-- Shared direct, group, and channel chats; text, photo, and voice messages; local offline outbox; sent/delivered/read indicators; unread counts; ephemeral typing presence; per-chat themes.
+- Shared direct, group, and channel chats; text, photo, voice, MP4 video, and PDF messages; local offline outbox for text, photo, and voice; sent/delivered/read indicators; unread counts; ephemeral typing presence; per-chat themes.
 - 24-hour text/photo/voice/video statuses, grouped status viewer, private media, profile-photo visibility, and everyone/contacts/nobody privacy preferences.
 - Email/password identity, private-by-membership data, public directory and market, trusted moderation, and admin-only management.
 - Voice/video calling is not connected to a calling provider. Expired status media is not automatically purged.
@@ -36,8 +36,9 @@ Edit/delete is currently limited to text messages; attachments need a storage-cl
 
 ### 4. Rich chat media
 
-- Complete in-chat video and document sharing only after validating private storage policies, size/type limits, preview/download behavior, and offline failure recovery.
-- Improve upload progress, retry/cancel, accessibility, and low-bandwidth media handling.
+- Add private MP4 video playback and PDF downloads with signature, type, 10 MB size, and per-chat membership checks. **Implemented; uses the existing private `community-media` storage policies.**
+- Video and PDF uploads require an internet connection and show a retryable error if the upload fails; text, photos, and voice notes retain the existing offline queue. **Implemented.**
+- Remaining: upload progress/cancel controls, dedicated offline persistence for file uploads, safe media cleanup when a message is removed, and live RLS checks after the required migrations are applied.
 
 ### 5. Calling and presence
 

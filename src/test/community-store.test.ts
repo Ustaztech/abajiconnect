@@ -29,6 +29,7 @@ const {
   updateChatProfileAction,
   upsertMessage,
   uploadMedia,
+  removeMedia,
 } = vi.hoisted(() => {
   const singleStatus = vi.fn();
   const selectStatus = vi.fn(() => ({ single: singleStatus }));
@@ -70,6 +71,7 @@ const {
     singleStatus,
     upsertMessage: vi.fn(),
     uploadMedia: vi.fn(),
+    removeMedia: vi.fn(),
   };
 });
 vi.mock("@/integrations/supabase/client", () => ({
@@ -100,7 +102,7 @@ vi.mock("@/integrations/supabase/client", () => ({
       from: vi.fn((bucket: string) =>
         bucket === "profile-avatars"
           ? { createSignedUrls: signProfileAvatars }
-          : { upload: uploadMedia },
+          : { upload: uploadMedia, remove: removeMedia },
       ),
     },
   },
@@ -122,6 +124,8 @@ import {
   deleteOwnTextMessage,
   editOwnTextMessage,
   getAllMessages,
+  previewOf,
+  uploadChatAttachment,
   sendMessage,
   toggleMessageReaction,
 } from "@/lib/chat-store";
@@ -131,6 +135,85 @@ beforeEach(() => {
   vi.clearAllMocks();
   Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
   vi.unstubAllGlobals();
+  uploadMedia.mockResolvedValue({ data: { path: "uploaded" }, error: null });
+  removeMedia.mockResolvedValue({ data: [], error: null });
+});
+
+describe("chat attachments", () => {
+  it("uploads valid PDFs to a private per-user chat path", async () => {
+    const path = await uploadChatAttachment(
+      "member-id",
+      "chat-id",
+      new File(["%PDF-1.7"], "notice.pdf", { type: "application/pdf" }),
+    );
+
+    expect(path).toMatch(/^member-id\/chat-id\/[0-9a-f-]+\.pdf$/i);
+    expect(uploadMedia).toHaveBeenCalledWith(path, expect.any(File), {
+      contentType: "application/pdf",
+      upsert: false,
+    });
+  });
+
+  it("uploads a valid MP4 with the bucket's supported content type", async () => {
+    const path = await uploadChatAttachment(
+      "member-id",
+      "chat-id",
+      new File(["0000ftypisom"], "clip.mp4", { type: "video/mp4" }),
+    );
+
+    expect(path).toMatch(/^member-id\/chat-id\/[0-9a-f-]+\.mp4$/i);
+    expect(uploadMedia).toHaveBeenCalledWith(path, expect.any(File), {
+      contentType: "video/mp4",
+      upsert: false,
+    });
+  });
+
+  it("rejects unsupported or invalid files before upload", async () => {
+    await expect(
+      uploadChatAttachment(
+        "member-id",
+        "chat-id",
+        new File(["not a PDF"], "notice.pdf", { type: "application/pdf" }),
+      ),
+    ).rejects.toThrow("not a valid PDF");
+    await expect(
+      uploadChatAttachment(
+        "member-id",
+        "chat-id",
+        new File(["hello"], "notes.txt", { type: "text/plain" }),
+      ),
+    ).rejects.toThrow("Only MP4 videos and PDF documents");
+    expect(uploadMedia).not.toHaveBeenCalled();
+  });
+
+  it("reports storage upload errors instead of saving a broken attachment", async () => {
+    uploadMedia.mockResolvedValue({
+      data: null,
+      error: { message: "Storage is unavailable" },
+    });
+
+    await expect(
+      uploadChatAttachment(
+        "member-id",
+        "chat-id",
+        new File(["%PDF-1.7"], "notice.pdf", { type: "application/pdf" }),
+      ),
+    ).rejects.toThrow("Could not upload this attachment: Storage is unavailable");
+  });
+
+  it("requires a connection to upload files and describes document messages", async () => {
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+    await expect(
+      uploadChatAttachment(
+        "member-id",
+        "chat-id",
+        new File(["%PDF-1.7"], "notice.pdf", { type: "application/pdf" }),
+      ),
+    ).rejects.toThrow("Connect to the internet");
+    expect(previewOf({ type: "document", name: "notice.pdf", size: 12, path: "file.pdf" })).toBe(
+      "Document: notice.pdf",
+    );
+  });
 });
 
 describe("local workspace", () => {

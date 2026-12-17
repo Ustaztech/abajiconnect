@@ -1,6 +1,7 @@
 import { createFileRoute, Link, notFound, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeft,
+  FileText,
   ImagePlus,
   Info,
   LogOut,
@@ -69,8 +70,10 @@ import {
   deleteOwnTextMessage,
   editOwnTextMessage,
   toggleMessageReaction,
+  removeChatAttachment,
   retryPendingMessages,
   sendMessage,
+  uploadChatAttachment,
   useChatTyping,
   useMessageSyncError,
   useMessageReactions,
@@ -130,6 +133,7 @@ function ChatPage() {
   const [text, setText] = useState("");
   const [chatListQuery, setChatListQuery] = useState("");
   const [error, setError] = useState("");
+  const [attachmentBusy, setAttachmentBusy] = useState(false);
   const [replyTo, setReplyTo] = useState<MessageReply | null>(null);
   const [messageNotice, setMessageNotice] = useState("");
   const [editingMessage, setEditingMessage] = useState<Message | null>(null);
@@ -181,6 +185,7 @@ function ChatPage() {
   const [userProfileError, setUserProfileError] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
+  const attachmentFile = useRef<HTMLInputElement>(null);
   const backgroundFile = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const business = workspace.businesses.find((entry) => entry.contactId === contact.id);
@@ -556,6 +561,7 @@ function ChatPage() {
   };
   const onFile = async (selected?: File) => {
     if (!selected) return;
+    setError("");
     if (!selected.type.startsWith("image/")) {
       setError("Choose an image file.");
       return;
@@ -569,6 +575,43 @@ function ChatPage() {
       saveMessage({ type: "image", dataUrl });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not prepare this photo.");
+    }
+  };
+  const onAttachmentFile = async (selected?: File) => {
+    if (!selected) return;
+    setError("");
+    setAttachmentBusy(true);
+    try {
+      const path = await uploadChatAttachment(ownerId, contact.id, selected);
+      const isVideo = selected.name.toLowerCase().endsWith(".mp4");
+      const saved = saveMessage(
+        isVideo
+          ? {
+              type: "video",
+              name: selected.name,
+              size: selected.size,
+              path,
+            }
+          : {
+              type: "document",
+              name: selected.name,
+              size: selected.size,
+              path,
+            },
+      );
+      if (!saved) {
+        try {
+          await removeChatAttachment(path);
+        } catch (reason) {
+          const cleanupError =
+            reason instanceof Error ? reason.message : "The uploaded file could not be removed.";
+          setError((current) => `${current} ${cleanupError}`);
+        }
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not upload this attachment.");
+    } finally {
+      setAttachmentBusy(false);
     }
   };
   const openUserProfile = (userId: string, name: string) => {
@@ -950,7 +993,7 @@ function ChatPage() {
                 type="button"
                 onClick={() => file.current?.click()}
                 aria-label="Share photo"
-                disabled={Boolean(editingMessage)}
+                disabled={Boolean(editingMessage) || attachmentBusy}
                 className="grid size-11 shrink-0 place-items-center text-muted-foreground disabled:opacity-40"
               >
                 <ImagePlus className="size-5" />
@@ -962,6 +1005,30 @@ function ChatPage() {
                 hidden
                 onChange={(event) => {
                   void onFile(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => attachmentFile.current?.click()}
+                aria-label="Share video or PDF"
+                disabled={Boolean(editingMessage) || attachmentBusy}
+                className="grid size-11 shrink-0 place-items-center text-muted-foreground disabled:opacity-40"
+              >
+                {attachmentBusy ? (
+                  <span className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" />
+                ) : (
+                  <FileText className="size-5" aria-hidden />
+                )}
+              </button>
+              <input
+                ref={attachmentFile}
+                type="file"
+                accept="video/mp4,application/pdf,.mp4,.pdf"
+                hidden
+                disabled={attachmentBusy}
+                onChange={(event) => {
+                  void onAttachmentFile(event.target.files?.[0]);
                   event.target.value = "";
                 }}
               />
@@ -1001,6 +1068,11 @@ function ChatPage() {
             )}
           </div>
         </form>
+        {attachmentBusy && (
+          <p role="status" aria-live="polite" className="px-4 pb-2 text-sm text-muted-foreground">
+            Uploading attachment… keep this chat open.
+          </p>
+        )}
         {error && (
           <p role="alert" className="px-4 pb-3 text-sm text-destructive">
             {error}

@@ -4,7 +4,9 @@ import {
   CheckCheck,
   Clock,
   Copy,
+  Download,
   Ellipsis,
+  FileText,
   Pause,
   Pencil,
   Play,
@@ -195,6 +197,48 @@ function Body({ m }: { m: Message }) {
   if (b.type === "image") return <p>Photo unavailable</p>;
   if (b.type === "voice")
     return <VoicePlayer {...(b.url ? { url: b.url } : {})} peaks={b.peaks} dur={b.durationSec} />;
+  if (b.type === "video")
+    return b.url ? (
+      <figure className="max-w-64">
+        <video
+          src={b.url}
+          controls
+          playsInline
+          preload="metadata"
+          className="max-h-72 w-full rounded-lg bg-black"
+          aria-label={`Video: ${b.name}`}
+        />
+        <figcaption className="mt-1 truncate text-xs text-muted-foreground">{b.name}</figcaption>
+      </figure>
+    ) : (
+      <p>Video unavailable</p>
+    );
+  if (b.type === "document")
+    return (
+      <div className="flex w-64 max-w-full items-center gap-3 rounded-lg border bg-card p-3 text-card-foreground">
+        <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+          <FileText className="size-5" aria-hidden />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-semibold">{b.name}</span>
+          <span className="text-xs text-muted-foreground">PDF document</span>
+        </span>
+        {b.url ? (
+          <a
+            href={b.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            download={b.name}
+            aria-label={`Download ${b.name}`}
+            className="grid size-9 shrink-0 place-items-center rounded-full hover:bg-muted"
+          >
+            <Download className="size-4" aria-hidden />
+          </a>
+        ) : (
+          <span className="text-xs text-muted-foreground">Unavailable</span>
+        )}
+      </div>
+    );
   return (
     <div className="w-60 overflow-hidden rounded-lg border bg-card text-card-foreground">
       <div className="flex items-center gap-2 bg-primary/10 px-3 py-2 text-xs font-semibold text-primary">
