@@ -33,6 +33,20 @@ const {
   uploadBusinessMedia,
   signBusinessMediaSingle,
   removeBusinessMedia,
+  businessEnquiryMemberships,
+  businessEnquiryChats,
+  businessEnquiryMessages,
+  businessEnquiryProfiles,
+  messageSelect,
+  profileSelect,
+  catalogUpdateResult,
+  catalogDeleteResult,
+  catalogVerifyResult,
+  catalogUpdateMutation,
+  catalogDeleteMutation,
+  catalogSelect,
+  catalogInsertResult,
+  catalogInsertMutation,
 } = vi.hoisted(() => {
   const singleStatus = vi.fn();
   const selectStatus = vi.fn(() => ({ single: singleStatus }));
@@ -49,15 +63,81 @@ const {
     return query;
   });
   const chatMemberListAction = vi.fn();
+  const businessEnquiryMemberships = vi.fn();
+  const businessEnquiryChats = vi.fn();
+  const businessEnquiryMessages = vi.fn();
+  const businessEnquiryProfiles = vi.fn();
   const chatMaybeSingle = vi.fn();
   const chatEq = vi.fn(() => ({ maybeSingle: chatMaybeSingle }));
-  const chatSelect = vi.fn(() => ({ eq: chatEq }));
-  const memberSelect = vi.fn(() => ({ eq: chatMemberListAction }));
+  const chatSelect = vi.fn((columns: string) =>
+    columns === "id" ? { in: vi.fn(() => ({ eq: businessEnquiryChats })) } : { eq: chatEq },
+  );
+  const memberSelect = vi.fn((columns: string) => ({
+    eq: columns === "chat_id" ? businessEnquiryMemberships : chatMemberListAction,
+  }));
+  const messageSelect = vi.fn(() => ({
+    in: vi.fn(() => ({
+      eq: vi.fn(() => ({
+        like: vi.fn(() => ({
+          order: vi.fn(() => ({ limit: businessEnquiryMessages })),
+        })),
+      })),
+    })),
+  }));
+  const profileSelect = vi.fn(() => ({ in: businessEnquiryProfiles }));
+  const catalogUpdateResult = vi.fn();
+  const catalogDeleteResult = vi.fn();
+  const catalogVerifyResult = vi.fn();
+  const catalogInsertResult = vi.fn();
+  const catalogInsertMutation = vi.fn(() => {
+    const builder = {
+      select: vi.fn(() => builder),
+      single: catalogInsertResult,
+    };
+    return builder;
+  });
+  const catalogUpdateMutation = vi.fn(() => {
+    const builder = {
+      eq: vi.fn(() => builder),
+      select: vi.fn(() => builder),
+      maybeSingle: catalogUpdateResult,
+    };
+    return builder;
+  });
+  const catalogDeleteMutation = vi.fn(() => {
+    const builder = {
+      eq: vi.fn(() => builder),
+      select: vi.fn(() => builder),
+      maybeSingle: catalogDeleteResult,
+    };
+    return builder;
+  });
+  const catalogSelect = vi.fn(() => {
+    const builder = {
+      eq: vi.fn(() => builder),
+      maybeSingle: catalogVerifyResult,
+    };
+    return builder;
+  });
   return {
     insertStatus: vi.fn((_row: Record<string, unknown>) => ({ select: selectStatus })),
     insertMember: vi.fn(() => Promise.resolve({ error: null })),
     lookupUserAction: vi.fn(),
     chatMemberListAction,
+    businessEnquiryMemberships,
+    businessEnquiryChats,
+    businessEnquiryMessages,
+    businessEnquiryProfiles,
+    messageSelect,
+    profileSelect,
+    catalogUpdateResult,
+    catalogDeleteResult,
+    catalogVerifyResult,
+    catalogUpdateMutation,
+    catalogDeleteMutation,
+    catalogSelect,
+    catalogInsertResult,
+    catalogInsertMutation,
     chatMaybeSingle,
     chatSelect,
     memberSelect,
@@ -102,6 +182,16 @@ vi.mock("@/integrations/supabase/client", () => ({
       if (table === "message_reactions") return { delete: reactionDelete, upsert: reactionUpsert };
       if (table === "chat_members") return { insert: insertMember, select: memberSelect };
       if (table === "chats") return { select: chatSelect };
+      if (table === "messages") return { select: messageSelect, upsert: upsertMessage };
+      if (table === "profiles") return { select: profileSelect };
+      if (table === "catalog_items") {
+        return {
+          update: catalogUpdateMutation,
+          delete: catalogDeleteMutation,
+          select: catalogSelect,
+          insert: catalogInsertMutation,
+        };
+      }
       return { upsert: upsertMessage };
     }),
     storage: {
@@ -121,6 +211,7 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 import {
   addCatalogItem,
+  addSharedCatalogItem,
   buildBusinessOrderEnquiry,
   createBusiness,
   createChat,
@@ -129,6 +220,9 @@ import {
   getVisibleProfileAvatarUrls,
   getWorkspace,
   inviteSharedChatMember,
+  listBusinessEnquiries,
+  removeSharedCatalogItem,
+  updateSharedCatalogItem,
   manageSharedChatMember,
   uploadBusinessCatalogImage,
   updateSharedChatProfile,
@@ -157,9 +251,78 @@ beforeEach(() => {
     error: null,
   });
   removeBusinessMedia.mockResolvedValue({ data: [], error: null });
+  businessEnquiryMemberships.mockResolvedValue({ data: [{ chat_id: "direct-chat" }], error: null });
+  businessEnquiryChats.mockResolvedValue({ data: [{ id: "direct-chat" }], error: null });
+  businessEnquiryMessages.mockResolvedValue({ data: [], error: null });
+  businessEnquiryProfiles.mockResolvedValue({ data: [], error: null });
+  catalogUpdateResult.mockResolvedValue({ data: null, error: null });
+  catalogDeleteResult.mockResolvedValue({ data: null, error: null });
+  catalogVerifyResult.mockResolvedValue({ data: null, error: null });
+  catalogInsertResult.mockResolvedValue({ data: null, error: null });
 });
 
 describe("business order enquiries", () => {
+  it("finds incoming cart enquiries and resolves customer names", async () => {
+    const ownerId = crypto.randomUUID();
+    const customerId = crypto.randomUUID();
+    const business = createBusiness(ownerId, {
+      name: "Corner Shop",
+      category: "Groceries",
+      ward: WARDS[0],
+      hours: "",
+      about: "",
+    });
+    businessEnquiryMessages.mockResolvedValue({
+      data: [
+        {
+          client_id: crypto.randomUUID(),
+          chat_id: "direct-chat",
+          sender_id: customerId,
+          created_at: "2026-12-17T08:00:00.000Z",
+          body: {
+            text: buildBusinessOrderEnquiry("Corner Shop", [
+              { name: "Rice", unit: "kg", price: 1000, quantity: 1 },
+            ]),
+          },
+        },
+        {
+          client_id: crypto.randomUUID(),
+          chat_id: "direct-chat",
+          sender_id: ownerId,
+          created_at: "2026-12-17T08:01:00.000Z",
+          body: { text: "Order enquiry for Corner Shop\nThis is my own message." },
+        },
+      ],
+      error: null,
+    });
+    businessEnquiryProfiles.mockResolvedValue({
+      data: [{ id: customerId, name: "Amina" }],
+      error: null,
+    });
+
+    const enquiries = await listBusinessEnquiries(ownerId, business.id);
+
+    expect(enquiries).toHaveLength(1);
+    expect(enquiries[0]?.senderName).toBe("Amina");
+    expect(enquiries[0]?.chatId).toBe("direct-chat");
+    expect(enquiries[0]?.text).toContain("No payment has been made.");
+  });
+
+  it("does not allow another account to access a seller enquiry list", async () => {
+    const business = createBusiness(crypto.randomUUID(), {
+      name: "Private Store",
+      category: "Groceries",
+      ward: WARDS[0],
+      hours: "",
+      about: "",
+    });
+
+    await expect(listBusinessEnquiries(crypto.randomUUID(), business.id)).rejects.toThrow(
+      "Only the business owner can view these enquiries.",
+    );
+    expect(businessEnquiryMemberships).not.toHaveBeenCalled();
+  });
+
   it("includes each quantity, line total, order total, and no-payment note", () => {
     const enquiry = buildBusinessOrderEnquiry("Community Store", [
       { name: "Rice", unit: "kg", price: 1500, quantity: 2 },
@@ -213,6 +376,102 @@ describe("business catalog pictures", () => {
       ),
     ).rejects.toThrow("Prepare the picture as a JPEG before upload.");
     expect(uploadBusinessMedia).not.toHaveBeenCalled();
+  });
+
+  it("adds a product picture and keeps its signed preview URL", async () => {
+    const ownerId = crypto.randomUUID();
+    const business = createBusiness(ownerId, {
+      name: "Market Stall",
+      category: "Groceries",
+      ward: WARDS[0],
+      hours: "",
+      about: "",
+    });
+    const itemId = crypto.randomUUID();
+    catalogInsertResult.mockResolvedValue({
+      data: {
+        id: itemId,
+        business_id: business.id,
+        name: "Rice",
+        price: 1200,
+        unit: "kg",
+        in_stock: true,
+        image_path: `${ownerId}/${business.id}/products/rice.jpg`,
+      },
+      error: null,
+    });
+
+    const item = await addSharedCatalogItem(ownerId, business.id, {
+      name: "Rice",
+      price: 1200,
+      unit: "kg",
+      image: {
+        path: `${ownerId}/${business.id}/products/rice.jpg`,
+        url: "https://example.test/rice.jpg",
+      },
+    });
+
+    expect(item.imageUrl).toBe("https://example.test/rice.jpg");
+  });
+
+  it("updates product details and stock in the owner catalog", async () => {
+    const ownerId = crypto.randomUUID();
+    const business = createBusiness(ownerId, {
+      name: "Market Stall",
+      category: "Groceries",
+      ward: WARDS[0],
+      hours: "",
+      about: "",
+    });
+    const item = addCatalogItem(ownerId, business.id, {
+      name: "Rice",
+      price: 1200,
+      unit: "kg",
+    });
+    catalogUpdateResult.mockResolvedValue({
+      data: {
+        id: item.id,
+        business_id: business.id,
+        name: "Rice",
+        price: 1400,
+        unit: "kg",
+        in_stock: false,
+        image_path: null,
+      },
+      error: null,
+    });
+
+    await updateSharedCatalogItem(ownerId, business.id, item.id, {
+      name: "Rice",
+      price: 1400,
+      unit: "kg",
+      inStock: false,
+    });
+
+    expect(
+      getWorkspace(ownerId).businesses[0]?.items.find((catalogItem) => catalogItem.id === item.id),
+    ).toMatchObject({ price: 1400, inStock: false });
+  });
+
+  it("removes a product from the owner catalog after the server confirms deletion", async () => {
+    const ownerId = crypto.randomUUID();
+    const business = createBusiness(ownerId, {
+      name: "Market Stall",
+      category: "Groceries",
+      ward: WARDS[0],
+      hours: "",
+      about: "",
+    });
+    const item = addCatalogItem(ownerId, business.id, {
+      name: "Rice",
+      price: 1200,
+      unit: "kg",
+    });
+    catalogDeleteResult.mockResolvedValue({ data: { id: item.id }, error: null });
+
+    await removeSharedCatalogItem(ownerId, business.id, item.id);
+
+    expect(getWorkspace(ownerId).businesses[0]?.items).toEqual([]);
   });
 });
 

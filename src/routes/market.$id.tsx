@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeft,
   Clock,
+  Inbox,
   ImagePlus,
   MapPin,
   MessageCircle,
@@ -10,6 +11,8 @@ import {
   Plus,
   Send,
   ShoppingCart,
+  Trash2,
+  Pencil,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -29,10 +32,14 @@ import { naira, type CatalogItem } from "@/lib/abaji-data";
 import {
   addSharedCatalogItem,
   buildBusinessOrderEnquiry,
+  listBusinessEnquiries,
   openSharedDirectChat,
+  removeSharedCatalogItem,
   saveBusinessContactPhone,
   saveSharedBusinessLogo,
+  updateSharedCatalogItem,
   uploadBusinessCatalogImage,
+  type BusinessEnquiry,
   useWorkspace,
 } from "@/lib/community-store";
 import { compressImage, sendMessage } from "@/lib/chat-store";
@@ -60,6 +67,7 @@ function BusinessPage() {
   const navigate = useNavigate();
   const workspace = useWorkspace(ownerId);
   const business = workspace.businesses.find((entry) => entry.id === id);
+  const businessId = business?.id;
   const businessOwnerId = business?.ownerId;
   const whatsappContact = business?.contactPhone
     ? buildWhatsappLink(business.contactPhone, `Hello, I'm interested in ${business.name}.`)
@@ -67,6 +75,12 @@ function BusinessPage() {
   const [pick, setPick] = useState<CatalogItem | null>(null);
   const [open, setOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
+  const [enquiriesOpen, setEnquiriesOpen] = useState(false);
+  const [editItem, setEditItem] = useState<CatalogItem | null>(null);
+  const [removeItem, setRemoveItem] = useState<CatalogItem | null>(null);
+  const [enquiries, setEnquiries] = useState<BusinessEnquiry[]>([]);
+  const [enquiriesLoading, setEnquiriesLoading] = useState(false);
+  const [enquiriesError, setEnquiriesError] = useState("");
   const [contactPhoneInput, setContactPhoneInput] = useState("");
   const [itemName, setItemName] = useState("");
   const [price, setPrice] = useState("");
@@ -77,11 +91,51 @@ function BusinessPage() {
   const [busy, setBusy] = useState(false);
   const [logoBusy, setLogoBusy] = useState(false);
   const [cart, setCart] = useState<Record<string, number>>({});
+  const [sendingCart, setSendingCart] = useState(false);
+  const sendingCartRef = useRef(false);
+  const [editName, setEditName] = useState("");
+  const [editPrice, setEditPrice] = useState("");
+  const [editUnit, setEditUnit] = useState("");
+  const [editInStock, setEditInStock] = useState(true);
+  const [editImage, setEditImage] = useState<File | null>(null);
   const logoInput = useRef<HTMLInputElement>(null);
   const isOwner = Boolean(ownerId && business?.ownerId === ownerId);
   useEffect(() => {
     setContactPhoneInput(business?.contactPhone ?? "");
   }, [business?.contactPhone]);
+
+  useEffect(() => {
+    if (!enquiriesOpen || !ownerId || !businessId) return;
+    let active = true;
+    setEnquiriesLoading(true);
+    setEnquiriesError("");
+    void listBusinessEnquiries(ownerId, businessId)
+      .then((result) => {
+        if (active) setEnquiries(result);
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setEnquiriesError(
+            reason instanceof Error ? reason.message : "Could not load business enquiries.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setEnquiriesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [enquiriesOpen, ownerId, businessId]);
+
+  useEffect(() => {
+    if (!editItem) return;
+    setEditName(editItem.name);
+    setEditPrice(String(editItem.price));
+    setEditUnit(editItem.unit);
+    setEditInStock(editItem.inStock);
+    setEditImage(null);
+  }, [editItem]);
 
   const addItem = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -143,11 +197,15 @@ function BusinessPage() {
     }
   };
 
+  const quantityForItem = (itemId: string) => cart[itemId] ?? 0;
   const cartItems = business
-    ? business.items.filter((item) => item.inStock && cart[item.id] > 0)
+    ? business.items.filter((item) => item.inStock && quantityForItem(item.id) > 0)
     : [];
-  const cartTotal = cartItems.reduce((sum, item) => sum + item.price * cart[item.id], 0);
+  const cartTotal = cartItems.reduce((sum, item) => sum + item.price * quantityForItem(item.id), 0);
   const sendCart = async () => {
+    if (sendingCartRef.current) return;
+    sendingCartRef.current = true;
+    setSendingCart(true);
     try {
       if (!ownerId) throw new Error("Sign in to send an order enquiry.");
       if (!businessOwnerId || businessOwnerId === ownerId) {
@@ -163,13 +221,17 @@ function BusinessPage() {
             name: item.name,
             unit: item.unit,
             price: item.price,
-            quantity: cart[item.id],
+            quantity: quantityForItem(item.id),
           })),
         ),
       });
+      setCart({});
       await navigate({ to: "/chat/$id", params: { id: chatId } });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Couldn't send your order enquiry.");
+    } finally {
+      sendingCartRef.current = false;
+      setSendingCart(false);
     }
   };
 
@@ -185,6 +247,77 @@ function BusinessPage() {
       setContactOpen(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save seller contact details.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveItem = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      if (!ownerId || !business || !isOwner || !editItem) {
+        throw new Error("Only the business owner can change this product.");
+      }
+      const amount = Number(editPrice);
+      if (!Number.isFinite(amount) || amount < 0) throw new Error("Enter a valid price.");
+      const image = editImage
+        ? await uploadBusinessCatalogImage(
+            ownerId,
+            business.id,
+            await prepareCatalogImage(editImage),
+            "products",
+          )
+        : undefined;
+      const result = await updateSharedCatalogItem(ownerId, business.id, editItem.id, {
+        name: editName,
+        price: amount,
+        unit: editUnit,
+        inStock: editInStock,
+        ...(image ? { image } : {}),
+      });
+      setEditItem(null);
+      setNotice(result.warning ?? "Product updated.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not update this product.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleItemStock = async (item: CatalogItem) => {
+    if (!ownerId || !business) return;
+    setError("");
+    setBusy(true);
+    try {
+      const result = await updateSharedCatalogItem(ownerId, business.id, item.id, {
+        name: item.name,
+        price: item.price,
+        unit: item.unit,
+        inStock: !item.inStock,
+      });
+      setNotice(
+        result.warning ??
+          (item.inStock ? "Product marked out of stock." : "Product is back in stock."),
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not update product availability.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteItem = async () => {
+    if (!ownerId || !business || !removeItem) return;
+    setError("");
+    setBusy(true);
+    try {
+      const result = await removeSharedCatalogItem(ownerId, business.id, removeItem.id);
+      setRemoveItem(null);
+      setNotice(result.warning ?? "Product removed.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not remove this product.");
     } finally {
       setBusy(false);
     }
@@ -224,7 +357,7 @@ function BusinessPage() {
               .slice(0, 2)
               .toUpperCase()}
             size="lg"
-            src={business.logoUrl}
+            {...(business.logoUrl ? { src: business.logoUrl } : {})}
           />
           <div className="min-w-0 flex-1">
             <h1 className="truncate font-display text-2xl font-bold">{business.name}</h1>
@@ -286,7 +419,16 @@ function BusinessPage() {
       <div className="flex items-center justify-between px-4 pb-2 pt-5">
         <h2 className="font-semibold">Products</h2>
         {isOwner && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setEnquiriesOpen(true)}
+            >
+              <Inbox className="size-4" aria-hidden />
+              Enquiries
+            </Button>
             <Button type="button" variant="outline" size="sm" onClick={() => setContactOpen(true)}>
               <Phone className="size-4" aria-hidden />
               Seller contact
@@ -323,34 +465,68 @@ function BusinessPage() {
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={!item.inStock}
-                  onClick={() => setPick(item)}
-                  className="inline-flex min-h-10 flex-1 items-center justify-center gap-1 rounded-full bg-primary/10 px-3 py-2 text-sm font-semibold text-primary disabled:opacity-50"
-                >
-                  <Send className="size-4" aria-hidden />
-                  Ask seller
-                </button>
-                {!isOwner && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={!item.inStock}
-                    onClick={() =>
-                      setCart((current) => ({
-                        ...current,
-                        [item.id]: Math.min(99, (current[item.id] ?? 0) + 1),
-                      }))
-                    }
-                    className="min-h-10 flex-1 rounded-full"
-                  >
-                    <Plus className="size-4" aria-hidden />
-                    Add to cart{cart[item.id] ? ` (${cart[item.id]})` : ""}
-                  </Button>
+                {isOwner ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => void toggleItemStock(item)}
+                      className="min-h-10 flex-1 rounded-full"
+                    >
+                      {item.inStock ? "Mark out of stock" : "Restock"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      aria-label={`Edit ${item.name}`}
+                      onClick={() => setEditItem(item)}
+                    >
+                      <Pencil className="size-4" aria-hidden />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      aria-label={`Remove ${item.name}`}
+                      onClick={() => setRemoveItem(item)}
+                      className="text-destructive"
+                    >
+                      <Trash2 className="size-4" aria-hidden />
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={!item.inStock}
+                      onClick={() => setPick(item)}
+                      className="inline-flex min-h-10 flex-1 items-center justify-center gap-1 rounded-full bg-primary/10 px-3 py-2 text-sm font-semibold text-primary disabled:opacity-50"
+                    >
+                      <Send className="size-4" aria-hidden />
+                      Ask seller
+                    </button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={!item.inStock}
+                      onClick={() =>
+                        setCart((current) => ({
+                          ...current,
+                          [item.id]: Math.min(99, (current[item.id] ?? 0) + 1),
+                        }))
+                      }
+                      className="min-h-10 flex-1 rounded-full"
+                    >
+                      <Plus className="size-4" aria-hidden />
+                      Add to cart
+                      {quantityForItem(item.id) ? ` (${quantityForItem(item.id)})` : ""}
+                    </Button>
+                  </>
                 )}
               </div>
-              {cart[item.id] > 0 && !isOwner && (
+              {quantityForItem(item.id) > 0 && !isOwner && (
                 <div className="flex items-center justify-center gap-4">
                   <Button
                     type="button"
@@ -359,7 +535,10 @@ function BusinessPage() {
                     aria-label={`Remove one ${item.name} from cart`}
                     onClick={() =>
                       setCart((current) => {
-                        const next = { ...current, [item.id]: Math.max(0, current[item.id] - 1) };
+                        const next = {
+                          ...current,
+                          [item.id]: Math.max(0, (current[item.id] ?? 0) - 1),
+                        };
                         return next;
                       })
                     }
@@ -367,7 +546,7 @@ function BusinessPage() {
                     <Minus className="size-4" aria-hidden />
                   </Button>
                   <span aria-live="polite" className="min-w-6 text-center font-semibold">
-                    {cart[item.id]}
+                    {quantityForItem(item.id)}
                   </span>
                   <Button
                     type="button"
@@ -377,7 +556,7 @@ function BusinessPage() {
                     onClick={() =>
                       setCart((current) => ({
                         ...current,
-                        [item.id]: Math.min(99, current[item.id] + 1),
+                        [item.id]: Math.min(99, (current[item.id] ?? 0) + 1),
                       }))
                     }
                   >
@@ -402,13 +581,19 @@ function BusinessPage() {
       {!isOwner && cartItems.length > 0 && (
         <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-2xl p-3">
           {ownerId ? (
-            <Button type="button" onClick={sendCart} className="w-full rounded-full shadow-lg">
+            <Button
+              type="button"
+              onClick={() => void sendCart()}
+              disabled={sendingCart}
+              className="w-full rounded-full shadow-lg"
+            >
               <ShoppingCart className="size-4" aria-hidden />
-              Send order enquiry · {cartItems.reduce(
-                (count, item) => count + cart[item.id],
-                0,
-              )}{" "}
-              items · {naira(cartTotal)}
+              {sendingCart
+                ? "Sending enquiry…"
+                : `Send order enquiry · ${cartItems.reduce(
+                    (count, item) => count + quantityForItem(item.id),
+                    0,
+                  )} items · ${naira(cartTotal)}`}
             </Button>
           ) : (
             <Button asChild className="w-full rounded-full shadow-lg">
@@ -569,6 +754,161 @@ function BusinessPage() {
               {busy ? "Saving…" : "Save seller contact"}
             </Button>
           </form>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={enquiriesOpen} onOpenChange={setEnquiriesOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Customer enquiries</DialogTitle>
+            <DialogDescription>
+              Cart requests sent to your business appear here. Reply directly in the customer chat.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[60dvh] space-y-3 overflow-y-auto">
+            {enquiriesLoading && (
+              <p className="text-sm text-muted-foreground">Loading enquiries…</p>
+            )}
+            {enquiriesError && (
+              <p role="alert" className="text-sm text-destructive">
+                {enquiriesError}
+              </p>
+            )}
+            {!enquiriesLoading && !enquiriesError && enquiries.length === 0 && (
+              <p className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">
+                No customer enquiries yet. New cart requests will show up here.
+              </p>
+            )}
+            {enquiries.map((enquiry) => (
+              <article key={enquiry.id} className="rounded-xl border p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-medium">{enquiry.senderName}</p>
+                  <time className="shrink-0 text-xs text-muted-foreground">
+                    {new Date(enquiry.createdAt).toLocaleString()}
+                  </time>
+                </div>
+                <p className="mt-2 line-clamp-5 whitespace-pre-line text-sm text-muted-foreground">
+                  {enquiry.text}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="mt-3 w-full rounded-full"
+                  onClick={() => {
+                    setEnquiriesOpen(false);
+                    void navigate({ to: "/chat/$id", params: { id: enquiry.chatId } });
+                  }}
+                >
+                  <MessageCircle className="size-4" aria-hidden />
+                  Reply in chat
+                </Button>
+              </article>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={Boolean(editItem)} onOpenChange={(isOpen) => !isOpen && setEditItem(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit product</DialogTitle>
+            <DialogDescription>
+              Update the listing and availability customers see.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={(event) => void saveItem(event)} className="space-y-4">
+            <label className="block text-sm font-medium">
+              Product name
+              <input
+                required
+                maxLength={100}
+                value={editName}
+                onChange={(event) => setEditName(event.target.value)}
+                className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+              />
+            </label>
+            <label className="block text-sm font-medium">
+              Price (₦)
+              <input
+                required
+                type="number"
+                min="0"
+                step="0.01"
+                value={editPrice}
+                onChange={(event) => setEditPrice(event.target.value)}
+                className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+              />
+            </label>
+            <label className="block text-sm font-medium">
+              Unit
+              <input
+                required
+                maxLength={40}
+                value={editUnit}
+                onChange={(event) => setEditUnit(event.target.value)}
+                className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+              />
+            </label>
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={editInStock}
+                onChange={(event) => setEditInStock(event.target.checked)}
+                className="size-4 accent-primary"
+              />
+              Available to customers
+            </label>
+            <label className="block text-sm font-medium">
+              Replace product picture (optional)
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(event) => setEditImage(event.currentTarget.files?.[0] ?? null)}
+                className="mt-1 block w-full rounded-lg border bg-card px-3 py-3 text-sm"
+              />
+            </label>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <Button type="submit" disabled={busy} className="w-full rounded-full">
+              {busy ? "Saving…" : "Save product"}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={Boolean(removeItem)} onOpenChange={(isOpen) => !isOpen && setRemoveItem(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Remove product?</DialogTitle>
+            <DialogDescription>
+              {removeItem?.name} will be removed from your catalog. This can’t be undone.
+            </DialogDescription>
+          </DialogHeader>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setRemoveItem(null)}
+              className="flex-1 rounded-full"
+            >
+              Keep product
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => void deleteItem()}
+              className="flex-1 rounded-full"
+            >
+              {busy ? "Removing…" : "Remove"}
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
       {pick && (
