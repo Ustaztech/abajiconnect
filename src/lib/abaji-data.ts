@@ -31,6 +31,8 @@ export interface CatalogItem {
   price: number;
   unit: string;
   inStock: boolean;
+  imagePath?: string | undefined;
+  imageUrl?: string | undefined;
 }
 
 export interface Business {
@@ -40,6 +42,8 @@ export interface Business {
   category: string;
   ward: Ward;
   verified: boolean;
+  logoPath?: string | undefined;
+  logoUrl?: string | undefined;
   hours: string;
   about: string;
   contactPhone?: string | undefined;

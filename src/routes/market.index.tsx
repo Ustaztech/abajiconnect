@@ -107,6 +107,7 @@ function Market() {
                   .join("")
                   .slice(0, 2)
                   .toUpperCase()}
+                src={business.logoUrl}
               />
               <div className="min-w-0">
                 <p className="truncate font-semibold">{business.name}</p>

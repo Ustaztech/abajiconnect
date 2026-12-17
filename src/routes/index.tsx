@@ -19,6 +19,7 @@ type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
 };
+type InstallPlatform = "android" | "ios" | "desktop" | "other";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -198,6 +199,7 @@ function Landing() {
   const [dark, setDark] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installMessage, setInstallMessage] = useState("");
+  const [installPlatform, setInstallPlatform] = useState<InstallPlatform>("other");
   const signedIn = Boolean(account && account.name);
   const cta = signedIn
     ? { to: "/chats" as const, label: "Open my chats" }
@@ -205,6 +207,20 @@ function Landing() {
 
   useEffect(() => {
     setDark(document.documentElement.classList.contains("dark"));
+
+    const userAgent = navigator.userAgent.toLowerCase();
+    const isAppleMobile =
+      /iphone|ipad|ipod/.test(userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    setInstallPlatform(
+      isAppleMobile
+        ? "ios"
+        : /android/.test(userAgent)
+          ? "android"
+          : /windows|macintosh|linux|x11/.test(userAgent)
+            ? "desktop"
+            : "other",
+    );
 
     const handleInstallPrompt = (event: Event) => {
       event.preventDefault();
@@ -226,7 +242,11 @@ function Landing() {
   const installApp = async () => {
     if (!installPrompt) {
       setInstallMessage(
-        "Use your browser menu to install this app. On iPhone or iPad, tap Share, then Add to Home Screen.",
+        installPlatform === "ios"
+          ? "In Safari, tap Share, then Add to Home Screen."
+          : installPlatform === "android"
+            ? "In Chrome, open the menu and choose Install app or Add to Home screen."
+            : "In Chrome or Edge, select the install icon in the address bar or choose Install Abaji Connect from the browser menu.",
       );
       document.getElementById("install-guide")?.scrollIntoView({ behavior: "smooth" });
       return;
@@ -243,7 +263,13 @@ function Landing() {
       setInstallPrompt(null);
     } catch {
       setInstallMessage(
-        "Your browser could not open the install prompt. Use the browser menu to install this app.",
+        `Your browser couldn't open the install prompt. ${
+          installPlatform === "ios"
+            ? "In Safari, tap Share, then Add to Home Screen."
+            : installPlatform === "android"
+              ? "In Chrome, open the menu and choose Install app or Add to Home screen."
+              : "In Chrome or Edge, choose Install Abaji Connect from the browser menu."
+        }`,
       );
     }
   };
@@ -463,8 +489,9 @@ function Landing() {
                 Abaji Connect, right on your home screen.
               </h2>
               <p className="mt-5 max-w-xl leading-7 text-header-foreground/75">
-                Install the web app from your browser for quick access on your phone or computer. No
-                app-store account or separate APK download is needed.
+                Add Abaji Connect to your home screen or desktop from your browser. It works on
+                Android, iPhone, iPad and computers—no app-store account or separate APK download is
+                needed.
               </p>
               <div className="mt-7">
                 {installButton(
@@ -488,8 +515,13 @@ function Landing() {
                   <span className="grid size-7 shrink-0 place-items-center rounded-full bg-header-foreground/15 font-bold text-header-foreground">
                     2
                   </span>
-                  Choose Install app from the browser menu. On iPhone or iPad, tap Share, then Add
-                  to Home Screen.
+                  {installPlatform === "ios"
+                    ? "In Safari, tap Share, then Add to Home Screen."
+                    : installPlatform === "android"
+                      ? "In Chrome, open the menu and choose Install app or Add to Home screen."
+                      : installPlatform === "desktop"
+                        ? "In Chrome or Edge, select the install icon in the address bar or choose Install Abaji Connect from the browser menu."
+                        : "In a supported browser, open the menu and choose Install app or Add to Home screen."}
                 </li>
                 <li className="flex gap-3">
                   <span className="grid size-7 shrink-0 place-items-center rounded-full bg-header-foreground/15 font-bold text-header-foreground">

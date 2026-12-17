@@ -1,6 +1,20 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, ImagePlus, Mic, Plus, Type, X } from "lucide-react";
+import {
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  FileText,
+  ImagePlus,
+  MessageCircle,
+  Mic,
+  Plus,
+  Sparkles,
+  Type,
+  Video,
+  X,
+} from "lucide-react";
 import { AppShell, Avatar } from "@/components/abaji/AppShell";
 import { ReportDialog } from "@/components/abaji/ReportDialog";
 import { StatusVoiceRecorder, type StatusAudioType } from "@/components/abaji/VoiceRecorder";
@@ -364,6 +378,59 @@ function Updates() {
           Status updates couldn't load: {workspace.error}
         </p>
       )}
+      <article
+        aria-labelledby="latest-app-update-title"
+        className="mx-4 mt-4 rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:p-5"
+      >
+        <div className="flex items-start gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground">
+            <Sparkles className="size-5" aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase tracking-wide text-primary">
+              Latest from Abaji Connect
+            </p>
+            <h2 id="latest-app-update-title" className="mt-1 font-display text-lg font-bold">
+              More ways to keep the community close
+            </h2>
+          </div>
+        </div>
+        <p className="mt-3 text-sm leading-6 text-muted-foreground">
+          Catch up with your people and share more in one place. You can now share private MP4
+          videos and PDF documents in chats, along with photos and voice notes.
+        </p>
+        <ul className="mt-4 grid gap-2 text-sm sm:grid-cols-3">
+          <li className="flex items-center gap-2 rounded-xl bg-card/80 p-3">
+            <Video className="size-4 shrink-0 text-primary" aria-hidden />
+            Share MP4 videos in chats
+          </li>
+          <li className="flex items-center gap-2 rounded-xl bg-card/80 p-3">
+            <FileText className="size-4 shrink-0 text-primary" aria-hidden />
+            Send and open PDF documents
+          </li>
+          <li className="flex items-center gap-2 rounded-xl bg-card/80 p-3">
+            <MessageCircle className="size-4 shrink-0 text-primary" aria-hidden />
+            Post photos, video, voice and text statuses
+          </li>
+        </ul>
+        <div className="mt-4 flex flex-wrap gap-3">
+          <Link
+            to="/"
+            hash="install-guide"
+            className="inline-flex min-h-11 items-center gap-2 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90"
+          >
+            <Download className="size-4" aria-hidden />
+            Install the app
+          </Link>
+          <Link
+            to="/chats"
+            className="inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-semibold text-primary transition hover:bg-primary/10"
+          >
+            Open chats
+            <ArrowRight className="size-4" aria-hidden />
+          </Link>
+        </div>
+      </article>
       <section aria-labelledby="status-updates-title" className="space-y-3 border-b p-4">
         <div>
           <h2 id="status-updates-title" className="font-display text-xl font-bold">

@@ -153,6 +153,7 @@ export type Database = {
           review_status: "pending" | "approved" | "rejected";
           hours: string;
           about: string;
+          logo_path: string | null;
           contact_phone: string;
           created_at: string;
         },
@@ -165,6 +166,7 @@ export type Database = {
           review_status?: "pending" | "approved" | "rejected";
           hours?: string;
           about?: string;
+          logo_path?: string | null;
           contact_phone?: string;
           created_at?: string;
         }
@@ -177,6 +179,7 @@ export type Database = {
           price: number;
           unit: string;
           in_stock: boolean;
+          image_path: string | null;
           created_at: string;
         },
         {
@@ -186,6 +189,7 @@ export type Database = {
           price: number;
           unit: string;
           in_stock?: boolean;
+          image_path?: string | null;
           created_at?: string;
         }
       >;
@@ -298,6 +302,10 @@ export type Database = {
     };
     Views: { [_ in never]: never };
     Functions: {
+      update_business_logo: {
+        Args: { _business_id: string; _logo_path: string | null };
+        Returns: string | null;
+      };
       has_role: {
         Args: { _user_id: string; _role: string };
         Returns: boolean;

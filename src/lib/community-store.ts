@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { moveLocalMessages, queueLocalMessages, refreshMessageSummaries } from "@/lib/chat-store";
 import {
   WARDS,
+  naira,
   type Artisan,
   type Business,
   type CatalogItem,
@@ -49,6 +50,8 @@ const CatalogItemSchema = z.object({
   price: z.number().nonnegative(),
   unit: z.string(),
   inStock: z.boolean(),
+  imagePath: z.string().optional(),
+  imageUrl: z.string().url().optional(),
 });
 const BusinessSchema = z.object({
   id: z.string().uuid(),
@@ -57,6 +60,8 @@ const BusinessSchema = z.object({
   category: z.string(),
   ward: WardSchema,
   verified: z.boolean(),
+  logoPath: z.string().optional(),
+  logoUrl: z.string().url().optional(),
   hours: z.string(),
   about: z.string(),
   contactPhone: z.string().default(""),
@@ -144,6 +149,8 @@ const EMPTY: Workspace = {
   emergencyContacts: [],
 };
 const PUBLIC_OWNER = "public";
+const BUSINESS_MEDIA_BUCKET = "business-catalog-media";
+const BUSINESS_MEDIA_MAX_BYTES = 2 * 1024 * 1024;
 const cache = new Map<string, Workspace>();
 const loaded = new Set<string>();
 const listeners = new Map<string, Set<() => void>>();
@@ -246,6 +253,50 @@ function mergeById<T extends { id: string }>(localItems: T[], sharedItems: T[]) 
   return [...merged.values()];
 }
 
+export function buildBusinessOrderEnquiry(
+  businessName: string,
+  items: Array<{ name: string; unit: string; price: number; quantity: number }>,
+) {
+  const name = businessName.trim();
+  if (!name || items.length === 0) throw new Error("Add an available product to your cart first.");
+  if (
+    items.some(
+      (item) =>
+        !item.name.trim() ||
+        !item.unit.trim() ||
+        !Number.isFinite(item.price) ||
+        item.price < 0 ||
+        !Number.isInteger(item.quantity) ||
+        item.quantity < 1 ||
+        item.quantity > 99,
+    )
+  ) {
+    throw new Error(
+      "Your cart has an invalid product or quantity. Please review it and try again.",
+    );
+  }
+  const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const lines = items.map(
+    (item) =>
+      `• ${item.quantity} × ${item.name} (${item.unit}) — ${naira(item.price * item.quantity)}`,
+  );
+  return `Order enquiry for ${name}\n${lines.join("\n")}\nTotal: ${naira(total)}\n\nPlease confirm availability. No payment has been made.`;
+}
+
+async function signBusinessMedia(paths: Array<string | null | undefined>) {
+  const distinctPaths = [...new Set(paths.filter((path): path is string => Boolean(path)))];
+  if (!distinctPaths.length) return new Map<string, string>();
+  const { data, error } = await supabase.storage
+    .from(BUSINESS_MEDIA_BUCKET)
+    .createSignedUrls(distinctPaths, 3600);
+  if (error) throw error;
+  const failed = data.find((entry) => entry.error);
+  if (failed?.error) throw failed.error;
+  return new Map(
+    data.flatMap((entry) => (entry.path && entry.signedUrl ? [[entry.path, entry.signedUrl]] : [])),
+  );
+}
+
 async function refreshSharedWorkspace(ownerId: string | null) {
   const workspaceId = ownerId ?? PUBLIC_OWNER;
   const [businessResult, artisanResult, updateResult, emergencyResult] = await Promise.all([
@@ -275,6 +326,10 @@ async function refreshSharedWorkspace(ownerId: string | null) {
     : { data: [], error: null };
   if (catalogResult.error) throw catalogResult.error;
 
+  const businessMediaUrls = await signBusinessMedia([
+    ...businessRows.map((business) => business.logo_path),
+    ...catalogResult.data.map((item) => item.image_path),
+  ]);
   let sharedChats: Contact[] = [];
   if (ownerId) {
     const membershipResult = await supabase
@@ -335,6 +390,14 @@ async function refreshSharedWorkspace(ownerId: string | null) {
       price: Number(item.price),
       unit: item.unit,
       inStock: item.in_stock,
+      ...(item.image_path
+        ? {
+            imagePath: item.image_path,
+            ...(businessMediaUrls.get(item.image_path)
+              ? { imageUrl: businessMediaUrls.get(item.image_path) }
+              : {}),
+          }
+        : {}),
     });
     catalogByBusiness.set(item.business_id, items);
   }
@@ -346,6 +409,14 @@ async function refreshSharedWorkspace(ownerId: string | null) {
     category: business.category,
     ward: toWard(business.ward),
     verified: business.review_status === "approved",
+    ...(business.logo_path
+      ? {
+          logoPath: business.logo_path,
+          ...(businessMediaUrls.get(business.logo_path)
+            ? { logoUrl: businessMediaUrls.get(business.logo_path) }
+            : {}),
+        }
+      : {}),
     hours: business.hours,
     about: business.about,
     contactPhone: business.contact_phone,
@@ -990,6 +1061,111 @@ export async function createSharedBusiness(
   return business;
 }
 
+export async function uploadBusinessCatalogImage(
+  ownerId: string,
+  businessId: string,
+  image: Blob,
+  folder: "logo" | "products",
+) {
+  if (!ownerId || !businessId) throw new Error("Sign in and choose a business first.");
+  if (image.type !== "image/jpeg") throw new Error("Prepare the picture as a JPEG before upload.");
+  if (image.size < 1 || image.size > BUSINESS_MEDIA_MAX_BYTES) {
+    throw new Error("Choose a picture smaller than 2 MB after compression.");
+  }
+
+  const path = `${ownerId}/${businessId}/${folder}/${crypto.randomUUID()}.jpg`;
+  const { error } = await supabase.storage.from(BUSINESS_MEDIA_BUCKET).upload(path, image, {
+    contentType: "image/jpeg",
+    upsert: false,
+  });
+  if (error) throw new Error(`Could not upload this picture: ${error.message}`);
+
+  const { data, error: signingError } = await supabase.storage
+    .from(BUSINESS_MEDIA_BUCKET)
+    .createSignedUrl(path, 3600);
+  if (signingError) {
+    const { error: cleanupError } = await supabase.storage
+      .from(BUSINESS_MEDIA_BUCKET)
+      .remove([path]);
+    if (cleanupError) {
+      throw new Error(
+        `Could not prepare the uploaded picture (${signingError.message}); cleanup also failed (${cleanupError.message}).`,
+      );
+    }
+    throw new Error(`Could not prepare the uploaded picture: ${signingError.message}`);
+  }
+  return { path, url: data.signedUrl };
+}
+
+export async function removeBusinessCatalogImage(path: string) {
+  const { error } = await supabase.storage.from(BUSINESS_MEDIA_BUCKET).remove([path]);
+  if (error) throw new Error(`Could not remove the unused picture: ${error.message}`);
+}
+
+export async function saveSharedBusinessLogo(
+  ownerId: string,
+  businessId: string,
+  image: { path: string; url: string },
+) {
+  const workspace = readWorkspace(ownerId);
+  const previous = workspace.businesses.find((business) => business.id === businessId)?.logoPath;
+  const { data, error } = await supabase.rpc("update_business_logo", {
+    _business_id: businessId,
+    _logo_path: image.path,
+  });
+  if (error || data !== image.path) {
+    const verification = await supabase
+      .from("businesses")
+      .select("logo_path")
+      .eq("id", businessId)
+      .maybeSingle();
+    if (verification.error) {
+      throw new Error(
+        `${error?.message ?? "The new store logo could not be saved."} The save result could not be confirmed, so the uploaded picture was kept: ${verification.error.message}`,
+      );
+    }
+    if (verification.data?.logo_path !== image.path) {
+      try {
+        await removeBusinessCatalogImage(image.path);
+      } catch (cleanupError) {
+        throw new Error(
+          `${error?.message ?? "The new store logo could not be saved."} The unused picture could not be removed: ${cleanupError instanceof Error ? cleanupError.message : "unknown error"}`,
+        );
+      }
+      throw new Error(error?.message ?? "The new store logo could not be saved.");
+    }
+  }
+
+  try {
+    commit(ownerId, {
+      ...workspace,
+      businesses: workspace.businesses.map((business) =>
+        business.id === businessId
+          ? { ...business, logoPath: image.path, logoUrl: image.url }
+          : business,
+      ),
+    });
+  } catch (reason) {
+    throw new Error(
+      `The logo was saved, but this device could not update its local copy: ${reason instanceof Error ? reason.message : "unknown error"}`,
+    );
+  }
+
+  if (previous && previous !== image.path) {
+    try {
+      await removeBusinessCatalogImage(previous);
+    } catch (reason) {
+      return {
+        warning:
+          reason instanceof Error
+            ? `The new logo is saved, but the previous picture could not be removed: ${reason.message}`
+            : "The new logo is saved, but the previous picture could not be removed.",
+      };
+    }
+  }
+  return {};
+}
+
 export async function saveBusinessContactPhone(
   ownerId: string,
   businessId: string,
@@ -1049,35 +1225,102 @@ export function addCatalogItem(
 export async function addSharedCatalogItem(
   ownerId: string,
   businessId: string,
-  input: { name: string; price: number; unit: string },
+  input: { name: string; price: number; unit: string; image?: { path: string; url: string } },
 ) {
   const name = input.name.trim();
   const unit = input.unit.trim();
   if (!name || !unit || !Number.isFinite(input.price) || input.price < 0) {
+    if (input.image) {
+      try {
+        await removeBusinessCatalogImage(input.image.path);
+      } catch (cleanupError) {
+        throw new Error(
+          `Enter a valid item name, price and unit. The unused picture could not be removed: ${cleanupError instanceof Error ? cleanupError.message : "unknown error"}`,
+        );
+      }
+    }
     throw new Error("Enter a valid item name, price and unit.");
   }
   const { data, error } = await supabase
     .from("catalog_items")
-    .insert({ business_id: businessId, name, price: input.price, unit })
+    .insert({
+      business_id: businessId,
+      name,
+      price: input.price,
+      unit,
+      ...(input.image ? { image_path: input.image.path } : {}),
+    })
     .select("*")
     .single();
-  if (error) throw error;
+  let savedData: typeof data | null = data;
+  if (error) {
+    const verification = input.image
+      ? await supabase
+          .from("catalog_items")
+          .select("*")
+          .eq("image_path", input.image.path)
+          .maybeSingle()
+      : null;
+    if (verification?.error) {
+      throw new Error(
+        `${error.message} The save result could not be confirmed, so the uploaded picture was kept: ${verification.error.message}`,
+      );
+    }
+    if (verification?.data) {
+      savedData = verification.data;
+    } else {
+      if (input.image) {
+        try {
+          await removeBusinessCatalogImage(input.image.path);
+        } catch (cleanupError) {
+          throw new Error(
+            `${error.message} The unused picture could not be removed: ${cleanupError instanceof Error ? cleanupError.message : "unknown error"}`,
+          );
+        }
+      }
+      throw error;
+    }
+  }
+  if (!savedData) {
+    if (input.image) {
+      try {
+        await removeBusinessCatalogImage(input.image.path);
+      } catch (cleanupError) {
+        throw new Error(
+          `${error.message} The unused picture could not be removed: ${cleanupError instanceof Error ? cleanupError.message : "unknown error"}`,
+        );
+      }
+    }
+    throw new Error("The product could not be confirmed after saving.");
+  }
   const item: CatalogItem = {
-    id: data.id,
-    name: data.name,
-    price: Number(data.price),
-    unit: data.unit,
-    inStock: data.in_stock,
+    id: savedData.id,
+    name: savedData.name,
+    price: Number(savedData.price),
+    unit: savedData.unit,
+    inStock: savedData.in_stock,
+    ...(savedData.image_path
+      ? {
+          imagePath: savedData.image_path,
+          ...(input.image?.url ? { imageUrl: input.image.url } : {}),
+        }
+      : {}),
   };
   const workspace = readWorkspace(ownerId);
   const business = workspace.businesses.find((entry) => entry.id === businessId);
   if (business) {
-    commit(ownerId, {
-      ...workspace,
-      businesses: workspace.businesses.map((entry) =>
-        entry.id === businessId ? { ...entry, items: mergeById(entry.items, [item]) } : entry,
-      ),
-    });
+    try {
+      commit(ownerId, {
+        ...workspace,
+        businesses: workspace.businesses.map((entry) =>
+          entry.id === businessId ? { ...entry, items: mergeById(entry.items, [item]) } : entry,
+        ),
+      });
+    } catch (reason) {
+      throw new Error(
+        `The product was saved, but this device could not update its local copy: ${reason instanceof Error ? reason.message : "unknown error"}`,
+      );
+    }
   }
   return item;
 }

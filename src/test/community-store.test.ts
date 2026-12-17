@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { WARDS } from "@/lib/abaji-data";
+import { naira, WARDS } from "@/lib/abaji-data";
 
 describe("community wards", () => {
   it("includes Northeast and Southeast", () => {
@@ -30,6 +30,9 @@ const {
   upsertMessage,
   uploadMedia,
   removeMedia,
+  uploadBusinessMedia,
+  signBusinessMediaSingle,
+  removeBusinessMedia,
 } = vi.hoisted(() => {
   const singleStatus = vi.fn();
   const selectStatus = vi.fn(() => ({ single: singleStatus }));
@@ -72,6 +75,9 @@ const {
     upsertMessage: vi.fn(),
     uploadMedia: vi.fn(),
     removeMedia: vi.fn(),
+    uploadBusinessMedia: vi.fn(),
+    signBusinessMediaSingle: vi.fn(),
+    removeBusinessMedia: vi.fn(),
   };
 });
 vi.mock("@/integrations/supabase/client", () => ({
@@ -102,13 +108,20 @@ vi.mock("@/integrations/supabase/client", () => ({
       from: vi.fn((bucket: string) =>
         bucket === "profile-avatars"
           ? { createSignedUrls: signProfileAvatars }
-          : { upload: uploadMedia, remove: removeMedia },
+          : bucket === "business-catalog-media"
+            ? {
+                upload: uploadBusinessMedia,
+                createSignedUrl: signBusinessMediaSingle,
+                remove: removeBusinessMedia,
+              }
+            : { upload: uploadMedia, remove: removeMedia },
       ),
     },
   },
 }));
 import {
   addCatalogItem,
+  buildBusinessOrderEnquiry,
   createBusiness,
   createChat,
   createSharedUpdate,
@@ -117,6 +130,7 @@ import {
   getWorkspace,
   inviteSharedChatMember,
   manageSharedChatMember,
+  uploadBusinessCatalogImage,
   updateSharedChatProfile,
 } from "@/lib/community-store";
 import {
@@ -137,6 +151,69 @@ beforeEach(() => {
   vi.unstubAllGlobals();
   uploadMedia.mockResolvedValue({ data: { path: "uploaded" }, error: null });
   removeMedia.mockResolvedValue({ data: [], error: null });
+  uploadBusinessMedia.mockResolvedValue({ data: { path: "uploaded" }, error: null });
+  signBusinessMediaSingle.mockResolvedValue({
+    data: { signedUrl: "https://example.test/business-logo" },
+    error: null,
+  });
+  removeBusinessMedia.mockResolvedValue({ data: [], error: null });
+});
+
+describe("business order enquiries", () => {
+  it("includes each quantity, line total, order total, and no-payment note", () => {
+    const enquiry = buildBusinessOrderEnquiry("Community Store", [
+      { name: "Rice", unit: "kg", price: 1500, quantity: 2 },
+      { name: "Beans", unit: "bag", price: 2500, quantity: 1 },
+    ]);
+
+    expect(enquiry).toContain(`2 × Rice (kg) — ${naira(3000)}`);
+    expect(enquiry).toContain(`1 × Beans (bag) — ${naira(2500)}`);
+    expect(enquiry).toContain(`Total: ${naira(5500)}`);
+    expect(enquiry).toContain("No payment has been made.");
+  });
+
+  it("rejects empty carts and invalid quantities", () => {
+    expect(() => buildBusinessOrderEnquiry("Community Store", [])).toThrow(
+      "Add an available product to your cart first.",
+    );
+    expect(() =>
+      buildBusinessOrderEnquiry("Community Store", [
+        { name: "Rice", unit: "kg", price: 1500, quantity: 0 },
+      ]),
+    ).toThrow("Your cart has an invalid product or quantity.");
+  });
+});
+
+describe("business catalog pictures", () => {
+  it("uploads JPEGs to the owner's business folder and returns a signed URL", async () => {
+    const result = await uploadBusinessCatalogImage(
+      "owner-id",
+      "business-id",
+      new Blob(["jpeg"], { type: "image/jpeg" }),
+      "logo",
+    );
+
+    expect(result.url).toBe("https://example.test/business-logo");
+    expect(result.path).toMatch(/^owner-id\/business-id\/logo\/.+\.jpg$/);
+    expect(uploadBusinessMedia).toHaveBeenCalledWith(
+      result.path,
+      expect.any(Blob),
+      expect.objectContaining({ contentType: "image/jpeg", upsert: false }),
+    );
+    expect(signBusinessMediaSingle).toHaveBeenCalledWith(result.path, 3600);
+  });
+
+  it("rejects non-JPEG pictures before upload", async () => {
+    await expect(
+      uploadBusinessCatalogImage(
+        "owner-id",
+        "business-id",
+        new Blob(["image"], { type: "image/png" }),
+        "products",
+      ),
+    ).rejects.toThrow("Prepare the picture as a JPEG before upload.");
+    expect(uploadBusinessMedia).not.toHaveBeenCalled();
+  });
 });
 
 describe("chat attachments", () => {

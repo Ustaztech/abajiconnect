@@ -1,6 +1,19 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Clock, MapPin, MessageCircle, Phone, Plus, Send, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  ArrowLeft,
+  Clock,
+  ImagePlus,
+  MapPin,
+  MessageCircle,
+  Minus,
+  Phone,
+  Plus,
+  Send,
+  ShoppingCart,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Avatar } from "@/components/abaji/AppShell";
 import { Button } from "@/components/ui/button";
 import { VerifiedBadge } from "@/components/abaji/VerifiedBadge";
 import {
@@ -15,11 +28,14 @@ import { ReportDialog } from "@/components/abaji/ReportDialog";
 import { naira, type CatalogItem } from "@/lib/abaji-data";
 import {
   addSharedCatalogItem,
+  buildBusinessOrderEnquiry,
   openSharedDirectChat,
   saveBusinessContactPhone,
+  saveSharedBusinessLogo,
+  uploadBusinessCatalogImage,
   useWorkspace,
 } from "@/lib/community-store";
-import { sendMessage } from "@/lib/chat-store";
+import { compressImage, sendMessage } from "@/lib/chat-store";
 import { buildWhatsappLink } from "@/lib/contact-links";
 
 export const Route = createFileRoute("/market/$id")({
@@ -55,8 +71,13 @@ function BusinessPage() {
   const [itemName, setItemName] = useState("");
   const [price, setPrice] = useState("");
   const [unit, setUnit] = useState("");
+  const [productImage, setProductImage] = useState<File | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [logoBusy, setLogoBusy] = useState(false);
+  const [cart, setCart] = useState<Record<string, number>>({});
+  const logoInput = useRef<HTMLInputElement>(null);
   const isOwner = Boolean(ownerId && business?.ownerId === ownerId);
   useEffect(() => {
     setContactPhoneInput(business?.contactPhone ?? "");
@@ -66,21 +87,89 @@ function BusinessPage() {
     event.preventDefault();
     setError("");
     setBusy(true);
+    let uploadedImage: { path: string; url: string } | undefined;
     try {
       if (!ownerId || !business || !isOwner) {
         throw new Error("Only the business owner can change this product list.");
       }
       const amount = Number(price);
       if (!Number.isFinite(amount) || amount < 0) throw new Error("Enter a valid price.");
-      await addSharedCatalogItem(ownerId, business.id, { name: itemName, price: amount, unit });
+      if (productImage) {
+        const compressedImage = await prepareCatalogImage(productImage);
+        uploadedImage = await uploadBusinessCatalogImage(
+          ownerId,
+          business.id,
+          compressedImage,
+          "products",
+        );
+      }
+      await addSharedCatalogItem(ownerId, business.id, {
+        name: itemName,
+        price: amount,
+        unit,
+        ...(uploadedImage ? { image: uploadedImage } : {}),
+      });
       setItemName("");
       setPrice("");
       setUnit("");
+      setProductImage(null);
       setOpen(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Couldn't add this product.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const changeLogo = async (file: File | undefined) => {
+    if (!file || !ownerId || !business || !isOwner) return;
+    setError("");
+    setNotice("");
+    setLogoBusy(true);
+    try {
+      const uploadedImage = await uploadBusinessCatalogImage(
+        ownerId,
+        business.id,
+        await prepareCatalogImage(file),
+        "logo",
+      );
+      const result = await saveSharedBusinessLogo(ownerId, business.id, uploadedImage);
+      setNotice(result.warning ?? "Store logo updated.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not update the store logo.");
+    } finally {
+      setLogoBusy(false);
+      if (logoInput.current) logoInput.current.value = "";
+    }
+  };
+
+  const cartItems = business
+    ? business.items.filter((item) => item.inStock && cart[item.id] > 0)
+    : [];
+  const cartTotal = cartItems.reduce((sum, item) => sum + item.price * cart[item.id], 0);
+  const sendCart = async () => {
+    try {
+      if (!ownerId) throw new Error("Sign in to send an order enquiry.");
+      if (!businessOwnerId || businessOwnerId === ownerId) {
+        throw new Error("The business owner isn't available to receive this enquiry.");
+      }
+      if (cartItems.length === 0) throw new Error("Add an available product to your cart first.");
+      const chatId = await openSharedDirectChat(ownerId, businessOwnerId);
+      sendMessage(ownerId, chatId, {
+        type: "text",
+        text: buildBusinessOrderEnquiry(
+          business.name,
+          cartItems.map((item) => ({
+            name: item.name,
+            unit: item.unit,
+            price: item.price,
+            quantity: cart[item.id],
+          })),
+        ),
+      });
+      await navigate({ to: "/chat/$id", params: { id: chatId } });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Couldn't send your order enquiry.");
     }
   };
 
@@ -126,8 +215,45 @@ function BusinessPage() {
         >
           <ArrowLeft className="size-5" />
         </Link>
-        <h1 className="mt-2 font-display text-2xl font-bold">{business.name}</h1>
-        <p className="opacity-90">{business.category}</p>
+        <div className="mt-2 flex items-center gap-3">
+          <Avatar
+            initials={business.name
+              .split(/\s+/)
+              .map((word) => word[0])
+              .join("")
+              .slice(0, 2)
+              .toUpperCase()}
+            size="lg"
+            src={business.logoUrl}
+          />
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate font-display text-2xl font-bold">{business.name}</h1>
+            <p className="opacity-90">{business.category}</p>
+          </div>
+          {isOwner && (
+            <>
+              <input
+                ref={logoInput}
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                aria-label="Choose a store logo"
+                onChange={(event) => void changeLogo(event.currentTarget.files?.[0])}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={logoBusy}
+                onClick={() => logoInput.current?.click()}
+                className="shrink-0 border-white/30 bg-white/10 text-white hover:bg-white/20"
+              >
+                <ImagePlus className="size-4" aria-hidden />
+                {logoBusy ? "Saving…" : "Logo"}
+              </Button>
+            </>
+          )}
+        </div>
         <p className="mt-3 text-sm opacity-90">{business.about}</p>
         <div className="mt-3 flex flex-wrap gap-4 text-sm">
           {business.hours && (
@@ -152,6 +278,11 @@ function BusinessPage() {
           />
         </div>
       </header>
+      {notice && (
+        <p role="status" className="mx-4 mt-3 rounded-lg bg-primary/10 p-3 text-sm text-primary">
+          {notice}
+        </p>
+      )}
       <div className="flex items-center justify-between px-4 pb-2 pt-5">
         <h2 className="font-semibold">Products</h2>
         {isOwner && (
@@ -166,26 +297,95 @@ function BusinessPage() {
           </div>
         )}
       </div>
-      <ul className="divide-y">
+      <ul className="grid gap-3 p-3 sm:grid-cols-2">
         {business.items.map((item) => (
-          <li
-            key={item.id}
-            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3"
-          >
-            <div className="min-w-0">
-              <p className="truncate font-medium">{item.name}</p>
-              <p className="text-sm text-muted-foreground">
-                {naira(item.price)} / {item.unit}
-              </p>
+          <li key={item.id} className="overflow-hidden rounded-2xl border bg-card">
+            {item.imageUrl ? (
+              <img
+                src={item.imageUrl}
+                alt={item.name}
+                loading="lazy"
+                decoding="async"
+                className="aspect-square w-full object-cover"
+              />
+            ) : (
+              <div className="grid aspect-square place-items-center bg-muted text-muted-foreground">
+                <ImagePlus className="size-8" aria-hidden />
+                <span className="sr-only">No product picture</span>
+              </div>
+            )}
+            <div className="space-y-3 p-3">
+              <div>
+                <p className="truncate font-medium">{item.name}</p>
+                <p className="text-sm text-muted-foreground">
+                  {naira(item.price)} / {item.unit}
+                  {!item.inStock && <span className="ml-2 text-destructive">Out of stock</span>}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={!item.inStock}
+                  onClick={() => setPick(item)}
+                  className="inline-flex min-h-10 flex-1 items-center justify-center gap-1 rounded-full bg-primary/10 px-3 py-2 text-sm font-semibold text-primary disabled:opacity-50"
+                >
+                  <Send className="size-4" aria-hidden />
+                  Ask seller
+                </button>
+                {!isOwner && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={!item.inStock}
+                    onClick={() =>
+                      setCart((current) => ({
+                        ...current,
+                        [item.id]: Math.min(99, (current[item.id] ?? 0) + 1),
+                      }))
+                    }
+                    className="min-h-10 flex-1 rounded-full"
+                  >
+                    <Plus className="size-4" aria-hidden />
+                    Add to cart{cart[item.id] ? ` (${cart[item.id]})` : ""}
+                  </Button>
+                )}
+              </div>
+              {cart[item.id] > 0 && !isOwner && (
+                <div className="flex items-center justify-center gap-4">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    aria-label={`Remove one ${item.name} from cart`}
+                    onClick={() =>
+                      setCart((current) => {
+                        const next = { ...current, [item.id]: Math.max(0, current[item.id] - 1) };
+                        return next;
+                      })
+                    }
+                  >
+                    <Minus className="size-4" aria-hidden />
+                  </Button>
+                  <span aria-live="polite" className="min-w-6 text-center font-semibold">
+                    {cart[item.id]}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    aria-label={`Add one ${item.name} to cart`}
+                    onClick={() =>
+                      setCart((current) => ({
+                        ...current,
+                        [item.id]: Math.min(99, current[item.id] + 1),
+                      }))
+                    }
+                  >
+                    <Plus className="size-4" aria-hidden />
+                  </Button>
+                </div>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => setPick(item)}
-              className="flex items-center gap-1 rounded-full bg-primary/10 px-3 py-2 text-sm font-semibold text-primary"
-            >
-              <Send className="size-4" aria-hidden />
-              Ask seller
-            </button>
           </li>
         ))}
         {business.items.length === 0 && (
@@ -199,11 +399,39 @@ function BusinessPage() {
           {error}
         </p>
       )}
+      {!isOwner && cartItems.length > 0 && (
+        <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-2xl p-3">
+          {ownerId ? (
+            <Button type="button" onClick={sendCart} className="w-full rounded-full shadow-lg">
+              <ShoppingCart className="size-4" aria-hidden />
+              Send order enquiry · {cartItems.reduce(
+                (count, item) => count + cart[item.id],
+                0,
+              )}{" "}
+              items · {naira(cartTotal)}
+            </Button>
+          ) : (
+            <Button asChild className="w-full rounded-full shadow-lg">
+              <Link to="/welcome">
+                <ShoppingCart className="size-4" aria-hidden />
+                Sign in to send order enquiry · {naira(cartTotal)}
+              </Link>
+            </Button>
+          )}
+          <p className="mt-1 text-center text-xs text-muted-foreground">
+            No payment is collected. The seller will confirm availability in chat.
+          </p>
+        </div>
+      )}
       {(business.contactPhone ||
         whatsappContact ||
         (ownerId && businessOwnerId && businessOwnerId !== ownerId) ||
         (!ownerId && !business.contactPhone)) && (
-        <div className="fixed inset-x-0 bottom-0 mx-auto max-w-2xl p-3">
+        <div
+          className={`fixed inset-x-0 mx-auto max-w-2xl p-3 ${
+            !isOwner && cartItems.length > 0 ? "bottom-24" : "bottom-0"
+          }`}
+        >
           <div className="flex gap-2">
             {business.contactPhone && (
               <Button asChild type="button" variant="outline" className="flex-1 rounded-full">
@@ -289,6 +517,18 @@ function BusinessPage() {
                 className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
               />
             </label>
+            <label className="block text-sm font-medium">
+              Product picture (optional)
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(event) => setProductImage(event.currentTarget.files?.[0] ?? null)}
+                className="mt-1 block w-full rounded-lg border bg-card px-3 py-3 text-sm"
+              />
+              <span className="mt-1 block text-xs text-muted-foreground">
+                Pictures are reduced to fit this listing.
+              </span>
+            </label>
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}
@@ -344,6 +584,18 @@ function BusinessPage() {
       )}
     </div>
   );
+}
+
+async function prepareCatalogImage(file: File) {
+  if (!file.type.startsWith("image/")) throw new Error("Choose an image file.");
+  if (file.size > 12 * 1024 * 1024) throw new Error("Choose an image smaller than 12 MB.");
+  const dataUrl = await compressImage(file, 1280, 0.75);
+  const image = await fetch(dataUrl).then((response) => response.blob());
+  if (image.type !== "image/jpeg") throw new Error("This picture could not be prepared as a JPEG.");
+  if (image.size > 2 * 1024 * 1024) {
+    throw new Error("This picture is still larger than 2 MB. Choose a smaller image.");
+  }
+  return image;
 }
 
 function SendItemModal({
