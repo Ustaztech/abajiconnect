@@ -47,6 +47,7 @@ const {
   catalogSelect,
   catalogInsertResult,
   catalogInsertMutation,
+  updateBusinessProfileAction,
 } = vi.hoisted(() => {
   const singleStatus = vi.fn();
   const selectStatus = vi.fn(() => ({ single: singleStatus }));
@@ -96,6 +97,7 @@ const {
     };
     return builder;
   });
+  const updateBusinessProfileAction = vi.fn();
   const catalogUpdateMutation = vi.fn(() => {
     const builder = {
       eq: vi.fn(() => builder),
@@ -138,6 +140,7 @@ const {
     catalogSelect,
     catalogInsertResult,
     catalogInsertMutation,
+    updateBusinessProfileAction,
     chatMaybeSingle,
     chatSelect,
     memberSelect,
@@ -175,7 +178,9 @@ vi.mock("@/integrations/supabase/client", () => ({
                 ? updateChatProfileAction(args)
                 : name === "visible_profile_avatars"
                   ? visibleProfileAvatars(args)
-                  : Promise.resolve({ data: [], error: null }),
+                  : name === "update_business_profile"
+                    ? updateBusinessProfileAction(args)
+                    : Promise.resolve({ data: [], error: null }),
     ),
     from: vi.fn((table: string) => {
       if (table === "status_updates") return { insert: insertStatus };
@@ -222,6 +227,7 @@ import {
   inviteSharedChatMember,
   listBusinessEnquiries,
   removeSharedCatalogItem,
+  saveSharedBusinessProfile,
   updateSharedCatalogItem,
   manageSharedChatMember,
   uploadBusinessCatalogImage,
@@ -259,6 +265,7 @@ beforeEach(() => {
   catalogDeleteResult.mockResolvedValue({ data: null, error: null });
   catalogVerifyResult.mockResolvedValue({ data: null, error: null });
   catalogInsertResult.mockResolvedValue({ data: null, error: null });
+  updateBusinessProfileAction.mockResolvedValue({ data: "pending", error: null });
 });
 
 describe("business order enquiries", () => {
@@ -344,6 +351,63 @@ describe("business order enquiries", () => {
         { name: "Rice", unit: "kg", price: 1500, quantity: 0 },
       ]),
     ).toThrow("Your cart has an invalid product or quantity.");
+  });
+});
+
+describe("business profile updates", () => {
+  it("saves owner-edited details and marks the listing for review", async () => {
+    const ownerId = crypto.randomUUID();
+    const business = createBusiness(ownerId, {
+      name: "Old Store",
+      category: "Groceries",
+      ward: WARDS[0],
+      hours: "9 to 5",
+      about: "Old details",
+    });
+
+    await saveSharedBusinessProfile(ownerId, business.id, {
+      name: "New Store",
+      category: "Food",
+      ward: WARDS[1],
+      hours: "8 to 6",
+      about: "Fresh local goods",
+    });
+
+    expect(updateBusinessProfileAction).toHaveBeenCalledWith({
+      _business_id: business.id,
+      _name: "New Store",
+      _category: "Food",
+      _ward: WARDS[1],
+      _hours: "8 to 6",
+      _about: "Fresh local goods",
+    });
+    expect(getWorkspace(ownerId).businesses[0]).toMatchObject({
+      name: "New Store",
+      ward: WARDS[1],
+      verified: false,
+    });
+  });
+
+  it("rejects invalid details before calling the database", async () => {
+    const ownerId = crypto.randomUUID();
+    const business = createBusiness(ownerId, {
+      name: "Store",
+      category: "Food",
+      ward: WARDS[0],
+      hours: "",
+      about: "",
+    });
+
+    await expect(
+      saveSharedBusinessProfile(ownerId, business.id, {
+        name: " ",
+        category: "Food",
+        ward: WARDS[0],
+        hours: "",
+        about: "",
+      }),
+    ).rejects.toThrow("Business name must be 1 to 80 characters.");
+    expect(updateBusinessProfileAction).not.toHaveBeenCalled();
   });
 });
 

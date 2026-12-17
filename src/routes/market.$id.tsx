@@ -7,12 +7,12 @@ import {
   MapPin,
   MessageCircle,
   Minus,
+  Pencil,
   Phone,
   Plus,
   Send,
   ShoppingCart,
   Trash2,
-  Pencil,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/dialog";
 import { useAccount } from "@/lib/account";
 import { ReportDialog } from "@/components/abaji/ReportDialog";
-import { naira, type CatalogItem } from "@/lib/abaji-data";
+import { naira, type CatalogItem, type Ward, WARDS } from "@/lib/abaji-data";
 import {
   addSharedCatalogItem,
   buildBusinessOrderEnquiry,
@@ -36,6 +36,7 @@ import {
   openSharedDirectChat,
   removeSharedCatalogItem,
   saveBusinessContactPhone,
+  saveSharedBusinessProfile,
   saveSharedBusinessLogo,
   updateSharedCatalogItem,
   uploadBusinessCatalogImage,
@@ -75,6 +76,7 @@ function BusinessPage() {
   const [pick, setPick] = useState<CatalogItem | null>(null);
   const [open, setOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [enquiriesOpen, setEnquiriesOpen] = useState(false);
   const [editItem, setEditItem] = useState<CatalogItem | null>(null);
   const [removeItem, setRemoveItem] = useState<CatalogItem | null>(null);
@@ -82,6 +84,12 @@ function BusinessPage() {
   const [enquiriesLoading, setEnquiriesLoading] = useState(false);
   const [enquiriesError, setEnquiriesError] = useState("");
   const [contactPhoneInput, setContactPhoneInput] = useState("");
+  const [profileName, setProfileName] = useState("");
+  const [profileCategory, setProfileCategory] = useState("");
+  const [profileWard, setProfileWard] = useState<Ward>(WARDS[0]);
+  const [profileHours, setProfileHours] = useState("");
+  const [profileAbout, setProfileAbout] = useState("");
+  const [profileTouched, setProfileTouched] = useState(false);
   const [itemName, setItemName] = useState("");
   const [price, setPrice] = useState("");
   const [unit, setUnit] = useState("");
@@ -103,6 +111,16 @@ function BusinessPage() {
   useEffect(() => {
     setContactPhoneInput(business?.contactPhone ?? "");
   }, [business?.contactPhone]);
+
+  useEffect(() => {
+    if (profileTouched) return;
+    if (!business) return;
+    setProfileName(business.name);
+    setProfileCategory(business.category);
+    setProfileWard(business.ward);
+    setProfileHours(business.hours);
+    setProfileAbout(business.about);
+  }, [business, profileTouched]);
 
   useEffect(() => {
     if (!enquiriesOpen || !ownerId || !businessId) return;
@@ -247,6 +265,31 @@ function BusinessPage() {
       setContactOpen(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save seller contact details.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveBusinessProfile = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      if (!ownerId || !business || !isOwner) {
+        throw new Error("Only the business owner can update this listing.");
+      }
+      await saveSharedBusinessProfile(ownerId, business.id, {
+        name: profileName,
+        category: profileCategory,
+        ward: profileWard,
+        hours: profileHours,
+        about: profileAbout,
+      });
+      setProfileTouched(true);
+      setProfileOpen(false);
+      setNotice("Business details updated and sent for review.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not update this listing.");
     } finally {
       setBusy(false);
     }
@@ -420,6 +463,10 @@ function BusinessPage() {
         <h2 className="font-semibold">Products</h2>
         {isOwner && (
           <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setProfileOpen(true)}>
+              <Pencil className="size-4" aria-hidden />
+              Edit listing
+            </Button>
             <Button
               type="button"
               variant="outline"
@@ -752,6 +799,82 @@ function BusinessPage() {
             )}
             <Button type="submit" disabled={busy} className="w-full rounded-full">
               {busy ? "Saving…" : "Save seller contact"}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={profileOpen} onOpenChange={setProfileOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit business listing</DialogTitle>
+            <DialogDescription>
+              Changes are reviewed before the updated listing is shown to customers.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(event) => void saveBusinessProfile(event)}
+            className="max-h-[70dvh] space-y-4 overflow-y-auto"
+          >
+            <label className="block text-sm font-medium">
+              Business name
+              <input
+                required
+                maxLength={80}
+                value={profileName}
+                onChange={(event) => setProfileName(event.target.value)}
+                className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+              />
+            </label>
+            <label className="block text-sm font-medium">
+              Category
+              <input
+                required
+                maxLength={60}
+                value={profileCategory}
+                onChange={(event) => setProfileCategory(event.target.value)}
+                className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+              />
+            </label>
+            <label className="block text-sm font-medium">
+              Ward
+              <select
+                value={profileWard}
+                onChange={(event) => setProfileWard(event.target.value as Ward)}
+                className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+              >
+                {WARDS.map((ward) => (
+                  <option key={ward} value={ward}>
+                    {ward}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-sm font-medium">
+              Opening hours
+              <input
+                maxLength={100}
+                value={profileHours}
+                onChange={(event) => setProfileHours(event.target.value)}
+                className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+              />
+            </label>
+            <label className="block text-sm font-medium">
+              About
+              <textarea
+                maxLength={500}
+                rows={4}
+                value={profileAbout}
+                onChange={(event) => setProfileAbout(event.target.value)}
+                className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+              />
+            </label>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <Button type="submit" disabled={busy} className="w-full rounded-full">
+              {busy ? "Saving…" : "Save and send for review"}
             </Button>
           </form>
         </DialogContent>

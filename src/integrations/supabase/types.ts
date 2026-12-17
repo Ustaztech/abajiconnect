@@ -364,6 +364,17 @@ export type Database = {
         Args: { _business_id: string; _phone: string };
         Returns: string;
       };
+      update_business_profile: {
+        Args: {
+          _business_id: string;
+          _name: string;
+          _category: string;
+          _ward: string;
+          _hours: string;
+          _about: string;
+        };
+        Returns: string;
+      };
       lookup_user_by_email: {
         Args: { _email: string };
         Returns: { id: string; name: string; ward: string }[];

@@ -1189,6 +1189,52 @@ export async function saveBusinessContactPhone(
   return data;
 }
 
+export async function saveSharedBusinessProfile(
+  ownerId: string,
+  businessId: string,
+  input: { name: string; category: string; ward: Ward; hours: string; about: string },
+) {
+  const name = input.name.trim();
+  const category = input.category.trim();
+  const hours = input.hours.trim();
+  const about = input.about.trim();
+  if (!name || name.length > 80) throw new Error("Business name must be 1 to 80 characters.");
+  if (!category || category.length > 60) {
+    throw new Error("Business category must be 1 to 60 characters.");
+  }
+  if (hours.length > 100) throw new Error("Opening hours must be 100 characters or fewer.");
+  if (about.length > 500) throw new Error("Business description must be 500 characters or fewer.");
+
+  const { data: reviewStatus, error } = await supabase.rpc("update_business_profile", {
+    _business_id: businessId,
+    _name: name,
+    _category: category,
+    _ward: input.ward,
+    _hours: hours,
+    _about: about,
+  });
+  if (error) throw error;
+  if (reviewStatus !== "pending") {
+    throw new Error("The updated listing could not be confirmed for review.");
+  }
+
+  const workspace = readWorkspace(ownerId);
+  const business = workspace.businesses.find((entry) => entry.id === businessId);
+  if (!business || business.ownerId !== ownerId) {
+    throw new Error("The updated listing was saved, but it could not be refreshed on this device.");
+  }
+
+  commit(ownerId, {
+    ...workspace,
+    businesses: workspace.businesses.map((entry) =>
+      entry.id === businessId
+        ? { ...entry, name, category, ward: input.ward, hours, about, verified: false }
+        : entry,
+    ),
+  });
+  return { reviewStatus };
+}
+
 export function getBusiness(ownerId: string, businessId: string) {
   return readWorkspace(ownerId).businesses.find((business) => business.id === businessId);
 }
