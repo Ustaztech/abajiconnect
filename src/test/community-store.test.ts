@@ -8,6 +8,15 @@ describe("community wards", () => {
   });
 });
 
+describe("channel posting permissions", () => {
+  it("allows channel owners and admins to post but not members", () => {
+    expect(canPostToChat("channel", "owner")).toBe(true);
+    expect(canPostToChat("channel", "admin")).toBe(true);
+    expect(canPostToChat("channel", "member")).toBe(false);
+    expect(canPostToChat("group", "member")).toBe(true);
+  });
+});
+
 const {
   deleteMessageAction,
   editMessageAction,
@@ -18,6 +27,9 @@ const {
   chatMemberListAction,
   chatMaybeSingle,
   chatSelect,
+  chatInsertMutation,
+  chatInsertResult,
+  chatDelete,
   memberSelect,
   reactionDelete,
   reactionDeleteFilters,
@@ -31,6 +43,7 @@ const {
   uploadMedia,
   removeMedia,
   uploadBusinessMedia,
+  ownsBusinessMedia,
   signBusinessMediaSingle,
   removeBusinessMedia,
   businessEnquiryMemberships,
@@ -73,6 +86,15 @@ const {
   const chatSelect = vi.fn((columns: string) =>
     columns === "id" ? { in: vi.fn(() => ({ eq: businessEnquiryChats })) } : { eq: chatEq },
   );
+  const chatInsertResult = vi.fn();
+  const chatInsertMutation = vi.fn(() => {
+    const builder = {
+      select: vi.fn(() => builder),
+      single: chatInsertResult,
+    };
+    return builder;
+  });
+  const chatDelete = vi.fn(() => ({ eq: vi.fn(() => Promise.resolve({ error: null })) }));
   const memberSelect = vi.fn((columns: string) => ({
     eq: columns === "chat_id" ? businessEnquiryMemberships : chatMemberListAction,
   }));
@@ -143,6 +165,9 @@ const {
     updateBusinessProfileAction,
     chatMaybeSingle,
     chatSelect,
+    chatInsertMutation,
+    chatInsertResult,
+    chatDelete,
     memberSelect,
     reactionDelete,
     reactionDeleteFilters,
@@ -159,6 +184,7 @@ const {
     uploadMedia: vi.fn(),
     removeMedia: vi.fn(),
     uploadBusinessMedia: vi.fn(),
+    ownsBusinessMedia: vi.fn(),
     signBusinessMediaSingle: vi.fn(),
     removeBusinessMedia: vi.fn(),
   };
@@ -180,13 +206,17 @@ vi.mock("@/integrations/supabase/client", () => ({
                   ? visibleProfileAvatars(args)
                   : name === "update_business_profile"
                     ? updateBusinessProfileAction(args)
-                    : Promise.resolve({ data: [], error: null }),
+                    : name === "owns_business_catalog_media"
+                      ? ownsBusinessMedia(args)
+                      : Promise.resolve({ data: [], error: null }),
     ),
     from: vi.fn((table: string) => {
       if (table === "status_updates") return { insert: insertStatus };
       if (table === "message_reactions") return { delete: reactionDelete, upsert: reactionUpsert };
       if (table === "chat_members") return { insert: insertMember, select: memberSelect };
-      if (table === "chats") return { select: chatSelect };
+      if (table === "chats") {
+        return { select: chatSelect, insert: chatInsertMutation, delete: chatDelete };
+      }
       if (table === "messages") return { select: messageSelect, upsert: upsertMessage };
       if (table === "profiles") return { select: profileSelect };
       if (table === "catalog_items") {
@@ -218,8 +248,10 @@ import {
   addCatalogItem,
   addSharedCatalogItem,
   buildBusinessOrderEnquiry,
+  canPostToChat,
   createBusiness,
   createChat,
+  createSharedChat,
   createSharedUpdate,
   createUpdate,
   getVisibleProfileAvatarUrls,
@@ -252,6 +284,7 @@ beforeEach(() => {
   uploadMedia.mockResolvedValue({ data: { path: "uploaded" }, error: null });
   removeMedia.mockResolvedValue({ data: [], error: null });
   uploadBusinessMedia.mockResolvedValue({ data: { path: "uploaded" }, error: null });
+  ownsBusinessMedia.mockResolvedValue({ data: true, error: null });
   signBusinessMediaSingle.mockResolvedValue({
     data: { signedUrl: "https://example.test/business-logo" },
     error: null,
@@ -411,6 +444,45 @@ describe("business profile updates", () => {
   });
 });
 
+describe("shared group and channel creation", () => {
+  it("creates an announcement channel with a description and invited members", async () => {
+    const ownerId = crypto.randomUUID();
+    const channelId = crypto.randomUUID();
+    const inviteeId = crypto.randomUUID();
+    chatInsertResult.mockResolvedValue({
+      data: {
+        id: channelId,
+        title: "Ward updates",
+        ward: WARDS[0],
+        kind: "channel",
+        description: "Local announcements",
+        created_by: ownerId,
+      },
+      error: null,
+    });
+    lookupUserAction.mockResolvedValue({
+      data: [{ id: inviteeId, name: "Member", ward: WARDS[0] }],
+      error: null,
+    });
+
+    const channel = await createSharedChat(ownerId, {
+      name: "Ward updates",
+      kind: "channel",
+      ward: WARDS[0],
+      description: "Local announcements",
+      memberEmails: "member@example.com",
+    });
+
+    expect(channel.kind).toBe("channel");
+    expect(channel.description).toBe("Local announcements");
+    expect(channel.canPost).toBe(true);
+    expect(chatInsertMutation).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "channel", description: "Local announcements" }),
+    );
+    expect(insertMember).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("business catalog pictures", () => {
   it("uploads JPEGs to the owner's business folder and returns a signed URL", async () => {
     const result = await uploadBusinessCatalogImage(
@@ -439,6 +511,20 @@ describe("business catalog pictures", () => {
         "products",
       ),
     ).rejects.toThrow("Prepare the picture as a JPEG before upload.");
+    expect(uploadBusinessMedia).not.toHaveBeenCalled();
+  });
+
+  it("does not upload a picture when the signed-in user does not own the business", async () => {
+    ownsBusinessMedia.mockResolvedValue({ data: false, error: null });
+
+    await expect(
+      uploadBusinessCatalogImage(
+        crypto.randomUUID(),
+        crypto.randomUUID(),
+        new Blob(["jpeg"], { type: "image/jpeg" }),
+        "logo",
+      ),
+    ).rejects.toThrow("Only the signed-in owner");
     expect(uploadBusinessMedia).not.toHaveBeenCalled();
   });
 

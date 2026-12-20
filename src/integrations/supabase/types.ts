@@ -306,6 +306,10 @@ export type Database = {
         Args: { _business_id: string; _logo_path: string | null };
         Returns: string | null;
       };
+      owns_business_catalog_media: {
+        Args: { _business_id: string };
+        Returns: boolean;
+      };
       has_role: {
         Args: { _user_id: string; _role: string };
         Returns: boolean;
@@ -392,6 +396,10 @@ export type Database = {
         Returns: boolean;
       };
       is_chat_creator: {
+        Args: { _chat_id: string };
+        Returns: boolean;
+      };
+      can_post_to_chat: {
         Args: { _chat_id: string };
         Returns: boolean;
       };

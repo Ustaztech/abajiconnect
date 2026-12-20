@@ -939,135 +939,141 @@ function ChatPage() {
           })}
           <div ref={end} />
         </div>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            send();
-          }}
-          className="space-y-2 px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-2"
-        >
-          {editingMessage && (
-            <div className="flex items-center gap-3 rounded-xl border-l-4 border-accent bg-card px-3 py-2">
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-accent-foreground">Editing message</p>
-                <p className="truncate text-sm text-muted-foreground">
-                  {editingMessage.body.type === "text" ? editingMessage.body.text : ""}
-                </p>
+        {contact.kind === "channel" && !(displayContact.canPost ?? contact.canPost) ? (
+          <p className="border-t bg-card px-4 py-4 text-center text-sm text-muted-foreground">
+            This is an announcement channel. Only its owner and admins can post.
+          </p>
+        ) : (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              send();
+            }}
+            className="space-y-2 px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-2"
+          >
+            {editingMessage && (
+              <div className="flex items-center gap-3 rounded-xl border-l-4 border-accent bg-card px-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-accent-foreground">Editing message</p>
+                  <p className="truncate text-sm text-muted-foreground">
+                    {editingMessage.body.type === "text" ? editingMessage.body.text : ""}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingMessage(null);
+                    setText("");
+                    typing.stopTyping();
+                    setError("");
+                  }}
+                  aria-label="Cancel edit"
+                  className="rounded-full p-1 hover:bg-muted"
+                >
+                  <X className="size-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingMessage(null);
-                  setText("");
-                  typing.stopTyping();
-                  setError("");
-                }}
-                aria-label="Cancel edit"
-                className="rounded-full p-1 hover:bg-muted"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-          )}
-          {replyTo && !editingMessage && (
-            <div className="flex items-center gap-3 rounded-xl border-l-4 border-primary bg-card px-3 py-2">
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-primary">
-                  Replying to {replyTo.senderLabel}
-                </p>
-                <p className="truncate text-sm text-muted-foreground">{replyTo.preview}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setReplyTo(null)}
-                aria-label="Cancel reply"
-                className="rounded-full p-1 hover:bg-muted"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-          )}
-          <div className="flex items-end gap-2">
-            <div className="flex min-w-0 flex-1 items-end gap-1 rounded-3xl bg-card px-2 py-1">
-              <button
-                type="button"
-                onClick={() => file.current?.click()}
-                aria-label="Share photo"
-                disabled={Boolean(editingMessage) || attachmentBusy}
-                className="grid size-11 shrink-0 place-items-center text-muted-foreground disabled:opacity-40"
-              >
-                <ImagePlus className="size-5" />
-              </button>
-              <input
-                ref={file}
-                type="file"
-                accept="image/*"
-                hidden
-                onChange={(event) => {
-                  void onFile(event.target.files?.[0]);
-                  event.target.value = "";
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => attachmentFile.current?.click()}
-                aria-label="Share video or PDF"
-                disabled={Boolean(editingMessage) || attachmentBusy}
-                className="grid size-11 shrink-0 place-items-center text-muted-foreground disabled:opacity-40"
-              >
-                {attachmentBusy ? (
-                  <span className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" />
-                ) : (
-                  <FileText className="size-5" aria-hidden />
-                )}
-              </button>
-              <input
-                ref={attachmentFile}
-                type="file"
-                accept="video/mp4,application/pdf,.mp4,.pdf"
-                hidden
-                disabled={attachmentBusy}
-                onChange={(event) => {
-                  void onAttachmentFile(event.target.files?.[0]);
-                  event.target.value = "";
-                }}
-              />
-              <textarea
-                ref={composer}
-                value={text}
-                onChange={(event) => {
-                  const nextText = event.target.value;
-                  setText(nextText);
-                  if (nextText.trim()) typing.notifyTyping();
-                  else typing.stopTyping();
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault();
-                    send();
-                  }
-                }}
-                rows={1}
-                maxLength={4000}
-                placeholder={editingMessage ? "Edit message" : "Message"}
-                aria-label="Message"
-                className="max-h-32 flex-1 resize-none bg-transparent py-2.5 outline-hidden"
-              />
-            </div>
-            {text.trim() || editingMessage ? (
-              <button
-                type="submit"
-                aria-label={editingMessage ? "Save edited message" : "Send message"}
-                disabled={messageActionBusy || !text.trim()}
-                className="grid size-12 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
-              >
-                <SendHorizontal className="size-5" />
-              </button>
-            ) : (
-              <VoiceRecorder onDone={(recording) => saveMessage({ type: "voice", ...recording })} />
             )}
-          </div>
-        </form>
+            {replyTo && !editingMessage && (
+              <div className="flex items-center gap-3 rounded-xl border-l-4 border-primary bg-card px-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-primary">
+                    Replying to {replyTo.senderLabel}
+                  </p>
+                  <p className="truncate text-sm text-muted-foreground">{replyTo.preview}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReplyTo(null)}
+                  aria-label="Cancel reply"
+                  className="rounded-full p-1 hover:bg-muted"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            )}
+            <div className="flex items-end gap-2">
+              <div className="flex min-w-0 flex-1 items-end gap-1 rounded-3xl bg-card px-2 py-1">
+                <button
+                  type="button"
+                  onClick={() => file.current?.click()}
+                  aria-label="Share photo"
+                  disabled={Boolean(editingMessage) || attachmentBusy}
+                  className="grid size-11 shrink-0 place-items-center text-muted-foreground disabled:opacity-40"
+                >
+                  <ImagePlus className="size-5" />
+                </button>
+                <input
+                  ref={file}
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={(event) => {
+                    void onFile(event.target.files?.[0]);
+                    event.target.value = "";
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => attachmentFile.current?.click()}
+                  aria-label="Share video or PDF"
+                  disabled={Boolean(editingMessage) || attachmentBusy}
+                  className="grid size-11 shrink-0 place-items-center text-muted-foreground disabled:opacity-40"
+                >
+                  {attachmentBusy ? (
+                    <span className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" />
+                  ) : (
+                    <FileText className="size-5" aria-hidden />
+                  )}
+                </button>
+                <input
+                  ref={attachmentFile}
+                  type="file"
+                  accept="video/mp4,application/pdf,.mp4,.pdf"
+                  hidden
+                  disabled={attachmentBusy}
+                  onChange={(event) => {
+                    void onAttachmentFile(event.target.files?.[0]);
+                    event.target.value = "";
+                  }}
+                />
+                <textarea
+                  ref={composer}
+                  value={text}
+                  onChange={(event) => {
+                    const nextText = event.target.value;
+                    setText(nextText);
+                    if (nextText.trim()) typing.notifyTyping();
+                    else typing.stopTyping();
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      send();
+                    }
+                  }}
+                  rows={1}
+                  maxLength={4000}
+                  placeholder={editingMessage ? "Edit message" : "Message"}
+                  aria-label="Message"
+                  className="max-h-32 flex-1 resize-none bg-transparent py-2.5 outline-hidden"
+                />
+              </div>
+              {text.trim() || editingMessage ? (
+                <button
+                  type="submit"
+                  aria-label={editingMessage ? "Save edited message" : "Send message"}
+                  disabled={messageActionBusy || !text.trim()}
+                  className="grid size-12 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
+                >
+                  <SendHorizontal className="size-5" />
+                </button>
+              ) : (
+                <VoiceRecorder onDone={(recording) => saveMessage({ type: "voice", ...recording })} />
+              )}
+            </div>
+          </form>
+        )}
         {attachmentBusy && (
           <p role="status" aria-live="polite" className="px-4 pb-2 text-sm text-muted-foreground">
             Uploading attachment… keep this chat open.

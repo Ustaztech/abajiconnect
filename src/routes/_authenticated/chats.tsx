@@ -86,6 +86,7 @@ function Chats() {
   const [kind, setKind] = useState<NewChatKind>("person");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [description, setDescription] = useState("");
   const [ward, setWard] = useState<Ward>(WARDS[0]);
   const [error, setError] = useState("");
   const [memberEmails, setMemberEmails] = useState("");
@@ -190,7 +191,7 @@ function Chats() {
       const chat = await createSharedChat(ownerId, {
         name,
         ...(kind === "person" ? { email } : {}),
-        ...(kind !== "person" ? { memberEmails } : {}),
+        ...(kind !== "person" ? { memberEmails, description } : {}),
         ward,
         kind,
       });
@@ -198,6 +199,7 @@ function Chats() {
       setName("");
       setEmail("");
       setMemberEmails("");
+      setDescription("");
       void navigate({ to: "/chat/$id", params: { id: chat.id } });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not create this chat.");
@@ -380,8 +382,8 @@ function Chats() {
           <DialogHeader>
             <DialogTitle>Create a chat</DialogTitle>
             <DialogDescription>
-              The person you start a private chat with must already use Abaji Connect. For groups
-              and channels, enter members’ email addresses separated by commas.
+              Direct chats require an existing account. Groups let all members chat; channels are
+              announcements where only owners and admins can post.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={submit} className="space-y-4">
@@ -403,7 +405,7 @@ function Chats() {
                 : `${KIND_LABEL[kind]} name`}
               <input
                 required
-                maxLength={60}
+                maxLength={80}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
@@ -423,17 +425,34 @@ function Chats() {
               </label>
             )}
             {kind !== "person" && (
-              <label className="block text-sm font-medium">
-                Invite members by email
-                <input
-                  type="text"
-                  maxLength={1000}
-                  value={memberEmails}
-                  onChange={(event) => setMemberEmails(event.target.value)}
-                  placeholder="person@example.com, another@example.com"
-                  className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
-                />
-              </label>
+              <>
+                <label className="block text-sm font-medium">
+                  Description
+                  <textarea
+                    maxLength={500}
+                    rows={3}
+                    value={description}
+                    onChange={(event) => setDescription(event.target.value)}
+                    placeholder={
+                      kind === "channel"
+                        ? "What updates will members find here?"
+                        : "What is this group for?"
+                    }
+                    className="mt-1 w-full resize-y rounded-lg border bg-card px-3 py-3"
+                  />
+                </label>
+                <label className="block text-sm font-medium">
+                  Invite members by email (optional, up to 50)
+                  <input
+                    type="text"
+                    maxLength={1000}
+                    value={memberEmails}
+                    onChange={(event) => setMemberEmails(event.target.value)}
+                    placeholder="person@example.com, another@example.com"
+                    className="mt-1 w-full rounded-lg border bg-card px-3 py-3"
+                  />
+                </label>
+              </>
             )}
             <label className="block text-sm font-medium">
               Ward

@@ -23,6 +23,7 @@ export interface Contact {
   description?: string | undefined;
   email?: string | undefined;
   members?: number | undefined;
+  canPost?: boolean | undefined;
 }
 
 export interface CatalogItem {

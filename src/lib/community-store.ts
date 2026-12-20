@@ -43,7 +43,15 @@ const ContactSchema = z.object({
   description: z.string().max(500).optional(),
   email: z.string().email().optional(),
   members: z.number().int().nonnegative().optional(),
+  canPost: z.boolean().optional(),
 });
+
+export function canPostToChat(
+  kind: Contact["kind"],
+  role: "owner" | "admin" | "member" | undefined,
+) {
+  return kind !== "channel" || role === "owner" || role === "admin";
+}
 const CatalogItemSchema = z.object({
   id: z.string().uuid(),
   name: z.string(),
@@ -283,18 +291,43 @@ export function buildBusinessOrderEnquiry(
   return `Order enquiry for ${name}\n${lines.join("\n")}\nTotal: ${naira(total)}\n\nPlease confirm availability. No payment has been made.`;
 }
 
-async function signBusinessMedia(paths: Array<string | null | undefined>) {
+const BUSINESS_MEDIA_URL_TTL_MS = 50 * 60 * 1000;
+const BUSINESS_MEDIA_SIGN_BATCH_SIZE = 100;
+const businessMediaUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+async function signBusinessMedia(ownerId: string | null, paths: Array<string | null | undefined>) {
   const distinctPaths = [...new Set(paths.filter((path): path is string => Boolean(path)))];
-  if (!distinctPaths.length) return new Map<string, string>();
-  const { data, error } = await supabase.storage
-    .from(BUSINESS_MEDIA_BUCKET)
-    .createSignedUrls(distinctPaths, 3600);
-  if (error) throw error;
-  const failed = data.find((entry) => entry.error);
-  if (failed?.error) throw failed.error;
-  return new Map(
-    data.flatMap((entry) => (entry.path && entry.signedUrl ? [[entry.path, entry.signedUrl]] : [])),
-  );
+  const now = Date.now();
+  for (const [key, entry] of businessMediaUrlCache) {
+    if (entry.expiresAt <= now) businessMediaUrlCache.delete(key);
+  }
+  const scopedKey = (path: string) => `${ownerId ?? "public"}:${path}`;
+  const signedUrls = new Map<string, string>();
+  const pathsToSign: string[] = [];
+  for (const path of distinctPaths) {
+    const cached = businessMediaUrlCache.get(scopedKey(path));
+    if (cached) signedUrls.set(path, cached.url);
+    else pathsToSign.push(path);
+  }
+
+  for (let index = 0; index < pathsToSign.length; index += BUSINESS_MEDIA_SIGN_BATCH_SIZE) {
+    const batch = pathsToSign.slice(index, index + BUSINESS_MEDIA_SIGN_BATCH_SIZE);
+    const { data, error } = await supabase.storage
+      .from(BUSINESS_MEDIA_BUCKET)
+      .createSignedUrls(batch, 3600);
+    if (error) throw error;
+    const failed = data.find((entry) => entry.error);
+    if (failed?.error) throw failed.error;
+    for (const entry of data) {
+      if (!entry.path || !entry.signedUrl) continue;
+      signedUrls.set(entry.path, entry.signedUrl);
+      businessMediaUrlCache.set(scopedKey(entry.path), {
+        url: entry.signedUrl,
+        expiresAt: now + BUSINESS_MEDIA_URL_TTL_MS,
+      });
+    }
+  }
+  return signedUrls;
 }
 
 async function refreshSharedWorkspace(ownerId: string | null) {
@@ -326,7 +359,7 @@ async function refreshSharedWorkspace(ownerId: string | null) {
     : { data: [], error: null };
   if (catalogResult.error) throw catalogResult.error;
 
-  const businessMediaUrls = await signBusinessMedia([
+  const businessMediaUrls = await signBusinessMedia(ownerId, [
     ...businessRows.map((business) => business.logo_path),
     ...catalogResult.data.map((item) => item.image_path),
   ]);
@@ -342,11 +375,19 @@ async function refreshSharedWorkspace(ownerId: string | null) {
       await refreshMessageSummaries(ownerId, chatIds);
       const [chatResult, memberResult] = await Promise.all([
         supabase.from("chats").select("*").in("id", chatIds),
-        supabase.from("chat_members").select("chat_id,user_id").in("chat_id", chatIds),
+        supabase.from("chat_members").select("chat_id,user_id,role").in("chat_id", chatIds),
       ]);
       if (chatResult.error) throw chatResult.error;
       if (memberResult.error) throw memberResult.error;
 
+      const membersByChat = new Map<string, typeof memberResult.data>();
+      const ownRoleByChat = new Map<string, "owner" | "admin" | "member">();
+      for (const member of memberResult.data) {
+        const members = membersByChat.get(member.chat_id) ?? [];
+        members.push(member);
+        membersByChat.set(member.chat_id, members);
+        if (member.user_id === ownerId) ownRoleByChat.set(member.chat_id, member.role);
+      }
       const peerIds = [
         ...new Set(
           memberResult.data.map((member) => member.user_id).filter((userId) => userId !== ownerId),
@@ -360,7 +401,7 @@ async function refreshSharedWorkspace(ownerId: string | null) {
       const localChats = readWorkspace(workspaceId).chats;
 
       sharedChats = chatResult.data.map((chat) => {
-        const members = memberResult.data.filter((member) => member.chat_id === chat.id);
+        const members = membersByChat.get(chat.id) ?? [];
         const peerId = members.find((member) => member.user_id !== ownerId)?.user_id;
         const peer = peerId ? profiles.get(peerId) : undefined;
         const local = localChats.find((item) => item.id === chat.id);
@@ -375,6 +416,11 @@ async function refreshSharedWorkspace(ownerId: string | null) {
           ...(chat.kind === "direct" && peerId ? { avatarUserId: peerId } : {}),
           ...(chat.description ? { description: chat.description } : {}),
           ...(local?.email ? { email: local.email } : {}),
+          ...(chat.kind === "channel"
+            ? {
+                canPost: canPostToChat("channel", ownRoleByChat.get(chat.id)),
+              }
+            : {}),
           members: members.length,
         };
       });
@@ -689,7 +735,12 @@ export async function getSharedChat(ownerId: string, chatId: string) {
       }
       throw memberError;
     }
-    const importedContact: Contact = { ...cached, kind: sharedKind, members: 1 };
+    const importedContact: Contact = {
+      ...cached,
+      kind: sharedKind,
+      members: 1,
+      ...(sharedKind === "channel" ? { canPost: true } : {}),
+    };
     rememberSharedId(ownerId, "chats", chatId);
     const workspace = readWorkspace(ownerId);
     queueLocalMessages(ownerId, chatId);
@@ -705,7 +756,7 @@ export async function getSharedChat(ownerId: string, chatId: string) {
 
   const { data: members, error: membersError } = await supabase
     .from("chat_members")
-    .select("user_id")
+    .select("user_id,role")
     .eq("chat_id", chatId);
   if (membersError) throw membersError;
   const peerId = members.find((member) => member.user_id !== ownerId)?.user_id;
@@ -723,6 +774,14 @@ export async function getSharedChat(ownerId: string, chatId: string) {
     kind: chat.kind === "direct" ? "person" : chat.kind,
     ...(chat.kind === "direct" && peerId ? { avatarUserId: peerId } : {}),
     ...(chat.description ? { description: chat.description } : {}),
+    ...(chat.kind === "channel"
+      ? {
+          canPost: canPostToChat(
+            "channel",
+            members.find((member) => member.user_id === ownerId)?.role,
+          ),
+        }
+      : {}),
     members: members.length,
   };
   const workspace = readWorkspace(ownerId);
@@ -746,13 +805,17 @@ export async function createSharedChat(
     name: string;
     email?: string;
     memberEmails?: string;
+    description?: string;
     ward: Ward;
     kind: Exclude<ChatKind, "business">;
   },
 ) {
   const name = input.name.trim();
   const email = input.email?.trim().toLowerCase();
+  const description = input.description?.trim() ?? "";
   if (!name) throw new Error("Enter a chat name.");
+  if (name.length > 80) throw new Error("Chat names must be 80 characters or fewer.");
+  if (description.length > 500) throw new Error("Descriptions must be 500 characters or fewer.");
   if (input.kind === "person" && !email) throw new Error("Enter the person's email address.");
   if (email && !z.string().email().safeParse(email).success)
     throw new Error("Enter a valid email address.");
@@ -786,26 +849,35 @@ export async function createSharedChat(
           .filter(Boolean),
       ),
     ];
-    const invitees = [];
+    if (memberEmails.length > 50) {
+      throw new Error("You can invite up to 50 members when creating a chat.");
+    }
     for (const memberEmail of memberEmails) {
       if (!z.string().email().safeParse(memberEmail).success) {
         throw new Error(`Invalid member email: ${memberEmail}`);
       }
-      const { data: matches, error: lookupError } = await supabase.rpc("lookup_user_by_email", {
-        _email: memberEmail,
-      });
-      if (lookupError) throw lookupError;
-      const invitee = matches[0];
-      if (!invitee) throw new Error(`No Abaji Connect account uses ${memberEmail}.`);
-      if (invitee.id === ownerId) continue;
-      invitees.push({ user_id: invitee.id, email: memberEmail });
     }
+    const inviteeResults = await Promise.all(
+      memberEmails.map(async (memberEmail) => {
+        const { data: matches, error: lookupError } = await supabase.rpc("lookup_user_by_email", {
+          _email: memberEmail,
+        });
+        if (lookupError) throw lookupError;
+        const invitee = matches[0];
+        if (!invitee) throw new Error(`No Abaji Connect account uses ${memberEmail}.`);
+        return invitee.id === ownerId ? null : { user_id: invitee.id, email: memberEmail };
+      }),
+    );
+    const invitees = inviteeResults.filter(
+      (invitee): invitee is NonNullable<typeof invitee> => invitee !== null,
+    );
 
     const { data: chat, error: chatError } = await supabase
       .from("chats")
       .insert({
         kind: input.kind,
         title: name,
+        description,
         ward: input.ward,
         created_by: ownerId,
       })
@@ -853,6 +925,8 @@ export async function createSharedChat(
       ward: toWard(chat.ward),
       kind: input.kind,
       members: 1 + invitees.length,
+      canPost: input.kind === "channel",
+      ...(description ? { description } : {}),
     };
   }
 
@@ -1073,12 +1147,32 @@ export async function uploadBusinessCatalogImage(
     throw new Error("Choose a picture smaller than 2 MB after compression.");
   }
 
+  const { data: ownsBusiness, error: ownershipError } = await supabase.rpc(
+    "owns_business_catalog_media",
+    { _business_id: businessId },
+  );
+  if (ownershipError) {
+    throw new Error(
+      `Could not verify business image access. Apply the latest Supabase migration, then try again: ${ownershipError.message}`,
+    );
+  }
+  if (!ownsBusiness) {
+    throw new Error("Only the signed-in owner of this business can upload its pictures.");
+  }
+
   const path = `${ownerId}/${businessId}/${folder}/${crypto.randomUUID()}.jpg`;
   const { error } = await supabase.storage.from(BUSINESS_MEDIA_BUCKET).upload(path, image, {
     contentType: "image/jpeg",
     upsert: false,
   });
-  if (error) throw new Error(`Could not upload this picture: ${error.message}`);
+  if (error) {
+    const isPolicyError = /row.level security|permission denied/i.test(error.message);
+    throw new Error(
+      isPolicyError
+        ? `Supabase blocked this picture upload. Apply supabase/migrations/20261220100000_media_and_channel_completion.sql and confirm you are signed in as the business owner. Details: ${error.message}`
+        : `Could not upload this picture: ${error.message}`,
+    );
+  }
 
   const { data, error: signingError } = await supabase.storage
     .from(BUSINESS_MEDIA_BUCKET)
