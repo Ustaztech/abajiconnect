@@ -528,6 +528,25 @@ describe("business catalog pictures", () => {
     expect(uploadBusinessMedia).not.toHaveBeenCalled();
   });
 
+  it("explains how to fix a storage read-policy failure after upload", async () => {
+    signBusinessMediaSingle.mockResolvedValue({
+      data: null,
+      error: { message: "Object not found" },
+    });
+
+    await expect(
+      uploadBusinessCatalogImage(
+        crypto.randomUUID(),
+        crypto.randomUUID(),
+        new Blob(["jpeg"], { type: "image/jpeg" }),
+        "logo",
+      ),
+    ).rejects.toThrow("20261220100001_business_catalog_media_owner_read.sql");
+    expect(removeBusinessMedia).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.stringMatching(/\/logo\/.+\.jpg$/)]),
+    );
+  });
+
   it("adds a product picture and keeps its signed preview URL", async () => {
     const ownerId = crypto.randomUUID();
     const business = createBusiness(ownerId, {

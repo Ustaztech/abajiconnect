@@ -1186,6 +1186,11 @@ export async function uploadBusinessCatalogImage(
         `Could not prepare the uploaded picture (${signingError.message}); cleanup also failed (${cleanupError.message}).`,
       );
     }
+    if (/object not found|row.level security|permission denied/i.test(signingError.message)) {
+      throw new Error(
+        `The picture uploaded, but Supabase couldn't authorize its preview. Apply supabase/migrations/20261220100001_business_catalog_media_owner_read.sql, then try again. Details: ${signingError.message}`,
+      );
+    }
     throw new Error(`Could not prepare the uploaded picture: ${signingError.message}`);
   }
   return { path, url: data.signedUrl };
