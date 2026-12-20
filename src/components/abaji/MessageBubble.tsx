@@ -41,6 +41,10 @@ const STATUS: Record<MsgStatus, { icon: typeof Check; label: string; cls: string
   read: { icon: CheckCheck, label: "Read", cls: "text-primary" },
 };
 
+export function shouldReplyToSwipe(deltaX: number, deltaY: number) {
+  return deltaX >= 72 && Math.abs(deltaY) < 60;
+}
+
 export function MessageBubble({
   m,
   onReply,
@@ -62,16 +66,49 @@ export function MessageBubble({
   onReact?: (message: Message, emoji: MessageReactionEmoji) => void;
   reacting?: boolean;
 }) {
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
+  const bubble = useRef<HTMLDivElement>(null);
   const S = STATUS[m.status];
   const time = new Date(m.at).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit" });
   const groupedReactions = MESSAGE_REACTION_OPTIONS.flatMap(({ emoji, label }) => {
     const users = reactions.filter((reaction) => reaction.emoji === emoji);
     return users.length ? [{ emoji, label, users }] : [];
   });
+  const resetSwipe = () => {
+    swipeStart.current = null;
+    if (bubble.current) bubble.current.style.transform = "";
+  };
   return (
-    <div className={`flex ${m.mine ? "justify-end" : "justify-start"}`}>
+    <div
+      className={`flex ${m.mine ? "justify-end" : "justify-start"}`}
+      onPointerDown={(event) => {
+        if (!onReply || !(event.target instanceof Element)) return;
+        if (event.target.closest("button,a,input,video,audio")) return;
+        swipeStart.current = { x: event.clientX, y: event.clientY };
+      }}
+      onPointerMove={(event) => {
+        const start = swipeStart.current;
+        if (!start || !bubble.current) return;
+        const deltaX = event.clientX - start.x;
+        const deltaY = event.clientY - start.y;
+        if (deltaX > 0 && Math.abs(deltaX) > Math.abs(deltaY)) {
+          bubble.current.style.transform = `translateX(${Math.min(deltaX, 88)}px)`;
+        }
+      }}
+      onPointerUp={(event) => {
+        const start = swipeStart.current;
+        if (start && shouldReplyToSwipe(event.clientX - start.x, event.clientY - start.y)) {
+          onReply?.(m);
+        }
+        resetSwipe();
+      }}
+      onPointerCancel={resetSwipe}
+      style={{ touchAction: "pan-y" }}
+    >
       <div
+        ref={bubble}
         className={`max-w-[80%] rounded-2xl px-3 py-2 shadow-xs ${m.mine ? "rounded-br-sm bg-bubble-out text-bubble-out-foreground" : "rounded-bl-sm bg-bubble-in text-bubble-in-foreground"}`}
+        style={{ transition: "transform 160ms ease" }}
       >
         {m.body.replyTo && (
           <div className="mb-2 rounded-lg border-l-2 border-primary bg-background/30 px-2 py-1 text-xs">

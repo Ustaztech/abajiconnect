@@ -403,6 +403,18 @@ export type Database = {
         Args: { _chat_id: string };
         Returns: boolean;
       };
+      is_user_blocked: {
+        Args: { _user_id: string };
+        Returns: boolean;
+      };
+      set_user_blocked: {
+        Args: { _blocked: boolean; _user_id: string };
+        Returns: undefined;
+      };
+      set_chat_muted: {
+        Args: { _chat_id: string; _muted: boolean };
+        Returns: undefined;
+      };
       manage_chat_member: {
         Args: {
           _action: string;

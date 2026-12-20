@@ -24,6 +24,7 @@ export interface Contact {
   email?: string | undefined;
   members?: number | undefined;
   canPost?: boolean | undefined;
+  muted?: boolean | undefined;
 }
 
 export interface CatalogItem {

@@ -45,6 +45,10 @@ const {
   uploadBusinessMedia,
   ownsBusinessMedia,
   signBusinessMediaSingle,
+  signBusinessMediaPreview,
+  blockedUserAction,
+  setBlockedUserAction,
+  muteChatAction,
   removeBusinessMedia,
   businessEnquiryMemberships,
   businessEnquiryChats,
@@ -186,9 +190,16 @@ const {
     uploadBusinessMedia: vi.fn(),
     ownsBusinessMedia: vi.fn(),
     signBusinessMediaSingle: vi.fn(),
+    signBusinessMediaPreview: vi.fn(),
+    blockedUserAction: vi.fn(),
+    setBlockedUserAction: vi.fn(),
+    muteChatAction: vi.fn(),
     removeBusinessMedia: vi.fn(),
   };
 });
+vi.mock("@/lib/business-media-signing", () => ({
+  signBusinessMediaPreview,
+}));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     rpc: vi.fn((name: string, args: Record<string, unknown>) =>
@@ -208,7 +219,13 @@ vi.mock("@/integrations/supabase/client", () => ({
                     ? updateBusinessProfileAction(args)
                     : name === "owns_business_catalog_media"
                       ? ownsBusinessMedia(args)
-                      : Promise.resolve({ data: [], error: null }),
+                      : name === "is_user_blocked"
+                        ? blockedUserAction(args)
+                        : name === "set_user_blocked"
+                          ? setBlockedUserAction(args)
+                          : name === "set_chat_muted"
+                            ? muteChatAction(args)
+                            : Promise.resolve({ data: [], error: null }),
     ),
     from: vi.fn((table: string) => {
       if (table === "status_updates") return { insert: insertStatus };
@@ -252,6 +269,7 @@ import {
   createBusiness,
   createChat,
   createSharedChat,
+  getSharedUserBlocked,
   createSharedUpdate,
   createUpdate,
   getVisibleProfileAvatarUrls,
@@ -260,6 +278,8 @@ import {
   listBusinessEnquiries,
   removeSharedCatalogItem,
   saveSharedBusinessProfile,
+  setSharedChatMuted,
+  setSharedUserBlocked,
   updateSharedCatalogItem,
   manageSharedChatMember,
   uploadBusinessCatalogImage,
@@ -289,6 +309,10 @@ beforeEach(() => {
     data: { signedUrl: "https://example.test/business-logo" },
     error: null,
   });
+  signBusinessMediaPreview.mockResolvedValue({ signedUrl: "https://example.test/business-logo" });
+  blockedUserAction.mockResolvedValue({ data: false, error: null });
+  setBlockedUserAction.mockResolvedValue({ data: undefined, error: null });
+  muteChatAction.mockResolvedValue({ data: undefined, error: null });
   removeBusinessMedia.mockResolvedValue({ data: [], error: null });
   businessEnquiryMemberships.mockResolvedValue({ data: [{ chat_id: "direct-chat" }], error: null });
   businessEnquiryChats.mockResolvedValue({ data: [{ id: "direct-chat" }], error: null });
@@ -483,6 +507,37 @@ describe("shared group and channel creation", () => {
   });
 });
 
+describe("conversation privacy controls", () => {
+  it("reads and changes per-user block state through secured RPCs", async () => {
+    const ownerId = crypto.randomUUID();
+    const peerId = crypto.randomUUID();
+    blockedUserAction.mockResolvedValue({ data: true, error: null });
+
+    await expect(getSharedUserBlocked(ownerId, peerId)).resolves.toBe(true);
+    await setSharedUserBlocked(peerId, true);
+
+    expect(blockedUserAction).toHaveBeenCalledWith({ _user_id: peerId });
+    expect(setBlockedUserAction).toHaveBeenCalledWith({
+      _user_id: peerId,
+      _blocked: true,
+    });
+  });
+
+  it("persists the mute state and updates the local conversation", async () => {
+    const ownerId = crypto.randomUUID();
+    const chatId = crypto.randomUUID();
+    const chat = createChat(ownerId, {
+      name: "Ward group",
+      kind: "group",
+      ward: WARDS[0],
+    });
+    await setSharedChatMuted(ownerId, chat.id, true);
+
+    expect(muteChatAction).toHaveBeenCalledWith({ _chat_id: chat.id, _muted: true });
+    expect(getWorkspace(ownerId).chats[0]).toMatchObject({ id: chat.id, muted: true });
+  });
+});
+
 describe("business catalog pictures", () => {
   it("uploads JPEGs to the owner's business folder and returns a signed URL", async () => {
     const result = await uploadBusinessCatalogImage(
@@ -499,7 +554,9 @@ describe("business catalog pictures", () => {
       expect.any(Blob),
       expect.objectContaining({ contentType: "image/jpeg", upsert: false }),
     );
-    expect(signBusinessMediaSingle).toHaveBeenCalledWith(result.path, 3600);
+    expect(signBusinessMediaPreview).toHaveBeenCalledWith({
+      data: { businessId: "business-id", path: result.path },
+    });
   });
 
   it("rejects non-JPEG pictures before upload", async () => {
@@ -529,10 +586,7 @@ describe("business catalog pictures", () => {
   });
 
   it("explains how to fix a storage read-policy failure after upload", async () => {
-    signBusinessMediaSingle.mockResolvedValue({
-      data: null,
-      error: { message: "Object not found" },
-    });
+    signBusinessMediaPreview.mockRejectedValue(new Error("Object not found"));
 
     await expect(
       uploadBusinessCatalogImage(
@@ -541,7 +595,7 @@ describe("business catalog pictures", () => {
         new Blob(["jpeg"], { type: "image/jpeg" }),
         "logo",
       ),
-    ).rejects.toThrow("20261220100001_business_catalog_media_owner_read.sql");
+    ).rejects.toThrow("couldn't authorize its preview");
     expect(removeBusinessMedia).toHaveBeenCalledWith(
       expect.arrayContaining([expect.stringMatching(/\/logo\/.+\.jpg$/)]),
     );

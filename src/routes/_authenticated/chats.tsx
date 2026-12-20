@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
   BriefcaseBusiness,
+  BellOff,
   CheckCheck,
   Megaphone,
   Plus,
@@ -320,6 +321,12 @@ function Chats() {
                   <p className="flex items-center gap-1 truncate font-semibold">
                     <KindIcon className="size-4 shrink-0 text-primary" aria-hidden />
                     <span className="truncate">{chat.name}</span>
+                    {chat.muted && (
+                      <BellOff
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-label="Muted conversation"
+                      />
+                    )}
                   </p>
                   <p
                     className={`truncate text-sm ${unreadCount ? "font-semibold text-foreground" : "text-muted-foreground"}`}

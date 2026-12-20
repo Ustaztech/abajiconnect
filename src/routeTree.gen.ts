@@ -22,6 +22,7 @@ import { Route as AuthenticatedProfileRouteImport } from './routes/_authenticate
 import { Route as MarketIndexRouteImport } from './routes/market.index'
 import { Route as MarketIdRouteImport } from './routes/market.$id'
 import { Route as AuthenticatedChatIdRouteImport } from './routes/_authenticated/chat.$id'
+import { Route as ApiCronCleanupStatusMediaRouteImport } from './routes/api.cron.cleanup-status-media'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -87,6 +88,12 @@ const AuthenticatedChatIdRoute = AuthenticatedChatIdRouteImport.update({
   path: '/chat/$id',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const ApiCronCleanupStatusMediaRoute =
+  ApiCronCleanupStatusMediaRouteImport.update({
+    id: '/api/cron/cleanup-status-media',
+    path: '/api/cron/cleanup-status-media',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -101,6 +108,7 @@ export interface FileRoutesByFullPath {
   '/market/$id': typeof MarketIdRoute
   '/market/': typeof MarketIndexRoute
   '/chat/$id': typeof AuthenticatedChatIdRoute
+  '/api/cron/cleanup-status-media': typeof ApiCronCleanupStatusMediaRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -115,6 +123,7 @@ export interface FileRoutesByTo {
   '/market/$id': typeof MarketIdRoute
   '/market': typeof MarketIndexRoute
   '/chat/$id': typeof AuthenticatedChatIdRoute
+  '/api/cron/cleanup-status-media': typeof ApiCronCleanupStatusMediaRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -131,6 +140,7 @@ export interface FileRoutesById {
   '/market/$id': typeof MarketIdRoute
   '/market/': typeof MarketIndexRoute
   '/_authenticated/chat/$id': typeof AuthenticatedChatIdRoute
+  '/api/cron/cleanup-status-media': typeof ApiCronCleanupStatusMediaRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -147,6 +157,7 @@ export interface FileRouteTypes {
     | '/market/$id'
     | '/market/'
     | '/chat/$id'
+    | '/api/cron/cleanup-status-media'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -161,6 +172,7 @@ export interface FileRouteTypes {
     | '/market/$id'
     | '/market'
     | '/chat/$id'
+    | '/api/cron/cleanup-status-media'
   id:
     | '__root__'
     | '/'
@@ -176,6 +188,7 @@ export interface FileRouteTypes {
     | '/market/$id'
     | '/market/'
     | '/_authenticated/chat/$id'
+    | '/api/cron/cleanup-status-media'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -188,6 +201,7 @@ export interface RootRouteChildren {
   WelcomeRoute: typeof WelcomeRoute
   MarketIdRoute: typeof MarketIdRoute
   MarketIndexRoute: typeof MarketIndexRoute
+  ApiCronCleanupStatusMediaRoute: typeof ApiCronCleanupStatusMediaRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -283,6 +297,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedChatIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/api/cron/cleanup-status-media': {
+      id: '/api/cron/cleanup-status-media'
+      path: '/api/cron/cleanup-status-media'
+      fullPath: '/api/cron/cleanup-status-media'
+      preLoaderRoute: typeof ApiCronCleanupStatusMediaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -313,6 +334,7 @@ const rootRouteChildren: RootRouteChildren = {
   WelcomeRoute: WelcomeRoute,
   MarketIdRoute: MarketIdRoute,
   MarketIndexRoute: MarketIndexRoute,
+  ApiCronCleanupStatusMediaRoute: ApiCronCleanupStatusMediaRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

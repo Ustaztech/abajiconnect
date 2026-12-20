@@ -1,6 +1,9 @@
 import { createFileRoute, Link, notFound, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeft,
+  Ban,
+  Bell,
+  BellOff,
   FileText,
   ImagePlus,
   Info,
@@ -8,6 +11,7 @@ import {
   Palette,
   Search,
   SendHorizontal,
+  Settings2,
   Shield,
   Store,
   UserMinus,
@@ -46,9 +50,12 @@ import {
 import {
   getSharedChat,
   getSharedChatMembers,
+  getSharedUserBlocked,
   getVisibleProfileAvatarUrls,
   inviteSharedChatMember,
   manageSharedChatMember,
+  setSharedChatMuted,
+  setSharedUserBlocked,
   updateSharedChatProfile,
   useWorkspace,
   type SharedChatMember,
@@ -183,6 +190,12 @@ function ChatPage() {
   } | null>(null);
   const [userProfileLoading, setUserProfileLoading] = useState(false);
   const [userProfileError, setUserProfileError] = useState("");
+  const [blockedByMe, setBlockedByMe] = useState(false);
+  const [blockConfirmOpen, setBlockConfirmOpen] = useState(false);
+  const [blockBusy, setBlockBusy] = useState(false);
+  const [muteBusy, setMuteBusy] = useState(false);
+  const [conversationError, setConversationError] = useState("");
+  const [conversationNotice, setConversationNotice] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const attachmentFile = useRef<HTMLInputElement>(null);
@@ -206,9 +219,72 @@ function ChatPage() {
     }
     return grouped;
   }, [reactions]);
+  const toggleMute = async () => {
+    setMuteBusy(true);
+    setConversationError("");
+    setConversationNotice("");
+    try {
+      await setSharedChatMuted(ownerId, contact.id, !displayContact.muted);
+      setConversationNotice(
+        displayContact.muted ? "Conversation unmuted." : "Conversation muted on this account.",
+      );
+    } catch (reason) {
+      setConversationError(
+        reason instanceof Error ? reason.message : "Could not update mute settings.",
+      );
+    } finally {
+      setMuteBusy(false);
+    }
+  };
+  const updateBlock = async (blocked: boolean) => {
+    const peerId = displayContact.avatarUserId;
+    if (!peerId) return;
+    setBlockBusy(true);
+    setConversationError("");
+    setConversationNotice("");
+    try {
+      await setSharedUserBlocked(peerId, blocked);
+      setBlockedByMe(blocked);
+      setBlockConfirmOpen(false);
+      setConversationNotice(blocked ? "Contact blocked." : "Contact unblocked.");
+    } catch (reason) {
+      setConversationError(
+        reason instanceof Error ? reason.message : "Could not update block list.",
+      );
+    } finally {
+      setBlockBusy(false);
+    }
+  };
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [msgs.length]);
+
+  useEffect(() => {
+    let active = true;
+    const peerId = displayContact.avatarUserId;
+    setBlockedByMe(false);
+    setConversationError("");
+    if (contact.kind !== "person" || !peerId) {
+      return () => {
+        active = false;
+      };
+    }
+
+    void getSharedUserBlocked(ownerId, peerId)
+      .then((blocked) => {
+        if (active) setBlockedByMe(blocked);
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setConversationError(
+            reason instanceof Error ? reason.message : "Could not load conversation controls.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [contact.kind, displayContact.avatarUserId, ownerId]);
 
   useEffect(() => {
     setTheme(getChatTheme(ownerId, contact.id));
@@ -452,6 +528,10 @@ function ChatPage() {
 
   const saveMessage = (body: Parameters<typeof sendMessage>[2]) => {
     setError("");
+    if (contact.kind === "person" && blockedByMe) {
+      setError("Unblock this contact before sending messages.");
+      return false;
+    }
     try {
       sendMessage(ownerId, contact.id, {
         ...body,
@@ -544,6 +624,10 @@ function ChatPage() {
   };
   const send = () => {
     if (messageActionBusy) return;
+    if (contact.kind === "person" && blockedByMe) {
+      setError("Unblock this contact before sending messages.");
+      return;
+    }
     const value = text.trim();
     if (editingMessage) {
       if (!value) {
@@ -777,6 +861,71 @@ function ChatPage() {
               <PopoverTrigger asChild>
                 <button
                   type="button"
+                  aria-label="Conversation settings"
+                  className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-white/10"
+                >
+                  <Settings2 className="size-5" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-[min(22rem,calc(100vw-1rem))] p-3">
+                <p className="px-1 py-1 text-sm font-semibold">Conversation settings</p>
+                <button
+                  type="button"
+                  onClick={() => void toggleMute()}
+                  disabled={muteBusy}
+                  className="flex min-h-11 w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-sm hover:bg-muted disabled:opacity-50"
+                >
+                  {displayContact.muted ? (
+                    <Bell className="size-4" aria-hidden />
+                  ) : (
+                    <BellOff className="size-4" aria-hidden />
+                  )}
+                  {muteBusy
+                    ? "Saving…"
+                    : displayContact.muted
+                      ? "Unmute conversation"
+                      : "Mute conversation"}
+                </button>
+                {contact.kind === "person" && displayContact.avatarUserId && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      blockedByMe ? void updateBlock(false) : setBlockConfirmOpen(true)
+                    }
+                    disabled={blockBusy}
+                    className="flex min-h-11 w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-sm text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                  >
+                    {blockedByMe ? (
+                      <Shield className="size-4" aria-hidden />
+                    ) : (
+                      <Ban className="size-4" aria-hidden />
+                    )}
+                    {blockBusy ? "Saving…" : blockedByMe ? "Unblock contact" : "Block contact"}
+                  </button>
+                )}
+                {conversationError && (
+                  <p
+                    role="alert"
+                    className="mt-2 rounded-lg bg-destructive/10 p-2 text-xs text-destructive"
+                  >
+                    {conversationError}
+                  </p>
+                )}
+                {conversationNotice && (
+                  <p role="status" className="mt-2 rounded-lg bg-primary/10 p-2 text-xs">
+                    {conversationNotice}
+                  </p>
+                )}
+                <p className="px-2 pt-2 text-xs text-muted-foreground">
+                  Mute is saved for your account. Blocking also hides each other’s statuses and
+                  prevents new messages.
+                </p>
+              </PopoverContent>
+            </Popover>
+            <Popover>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
                   aria-label="Change chat appearance"
                   className="rounded-full p-2 hover:bg-white/10"
                 >
@@ -943,6 +1092,10 @@ function ChatPage() {
           <p className="border-t bg-card px-4 py-4 text-center text-sm text-muted-foreground">
             This is an announcement channel. Only its owner and admins can post.
           </p>
+        ) : contact.kind === "person" && blockedByMe ? (
+          <p className="border-t bg-card px-4 py-4 text-center text-sm text-muted-foreground">
+            You blocked this contact. Unblock them in conversation settings to send messages.
+          </p>
         ) : (
           <form
             onSubmit={(event) => {
@@ -1069,7 +1222,9 @@ function ChatPage() {
                   <SendHorizontal className="size-5" />
                 </button>
               ) : (
-                <VoiceRecorder onDone={(recording) => saveMessage({ type: "voice", ...recording })} />
+                <VoiceRecorder
+                  onDone={(recording) => saveMessage({ type: "voice", ...recording })}
+                />
               )}
             </div>
           </form>
@@ -1487,6 +1642,32 @@ function ChatPage() {
             )}
           </DialogContent>
         </Dialog>
+        <AlertDialog
+          open={blockConfirmOpen}
+          onOpenChange={(open) => {
+            if (!blockBusy) setBlockConfirmOpen(open);
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Block {displayContact.name}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                They won’t be able to message you, and you won’t see each other’s statuses. You can
+                unblock this contact later from conversation settings.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={blockBusy}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={blockBusy}
+                onClick={() => void updateBlock(true)}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              >
+                {blockBusy ? "Blocking…" : "Block contact"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
         <AlertDialog
           open={Boolean(pendingMemberAction)}
           onOpenChange={(open) => {

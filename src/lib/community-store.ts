@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
+import { signBusinessMediaPreview } from "@/lib/business-media-signing";
 import { moveLocalMessages, queueLocalMessages, refreshMessageSummaries } from "@/lib/chat-store";
 import {
   WARDS,
@@ -44,6 +45,7 @@ const ContactSchema = z.object({
   email: z.string().email().optional(),
   members: z.number().int().nonnegative().optional(),
   canPost: z.boolean().optional(),
+  muted: z.boolean().optional(),
 });
 
 export function canPostToChat(
@@ -375,18 +377,20 @@ async function refreshSharedWorkspace(ownerId: string | null) {
       await refreshMessageSummaries(ownerId, chatIds);
       const [chatResult, memberResult] = await Promise.all([
         supabase.from("chats").select("*").in("id", chatIds),
-        supabase.from("chat_members").select("chat_id,user_id,role").in("chat_id", chatIds),
+        supabase.from("chat_members").select("chat_id,user_id,role,muted").in("chat_id", chatIds),
       ]);
       if (chatResult.error) throw chatResult.error;
       if (memberResult.error) throw memberResult.error;
 
       const membersByChat = new Map<string, typeof memberResult.data>();
       const ownRoleByChat = new Map<string, "owner" | "admin" | "member">();
+      const ownMutedByChat = new Map<string, boolean>();
       for (const member of memberResult.data) {
         const members = membersByChat.get(member.chat_id) ?? [];
         members.push(member);
         membersByChat.set(member.chat_id, members);
         if (member.user_id === ownerId) ownRoleByChat.set(member.chat_id, member.role);
+        if (member.user_id === ownerId) ownMutedByChat.set(member.chat_id, member.muted);
       }
       const peerIds = [
         ...new Set(
@@ -421,6 +425,7 @@ async function refreshSharedWorkspace(ownerId: string | null) {
                 canPost: canPostToChat("channel", ownRoleByChat.get(chat.id)),
               }
             : {}),
+          ...(ownMutedByChat.get(chat.id) ? { muted: true } : {}),
           members: members.length,
         };
       });
@@ -756,7 +761,7 @@ export async function getSharedChat(ownerId: string, chatId: string) {
 
   const { data: members, error: membersError } = await supabase
     .from("chat_members")
-    .select("user_id,role")
+    .select("user_id,role,muted")
     .eq("chat_id", chatId);
   if (membersError) throw membersError;
   const peerId = members.find((member) => member.user_id !== ownerId)?.user_id;
@@ -782,6 +787,7 @@ export async function getSharedChat(ownerId: string, chatId: string) {
           ),
         }
       : {}),
+    ...(members.find((member) => member.user_id === ownerId)?.muted ? { muted: true } : {}),
     members: members.length,
   };
   const workspace = readWorkspace(ownerId);
@@ -988,6 +994,35 @@ export async function manageSharedChatMember(
   if (error) throw error;
 }
 
+export async function setSharedChatMuted(ownerId: string, chatId: string, muted: boolean) {
+  const { error } = await supabase.rpc("set_chat_muted", {
+    _chat_id: chatId,
+    _muted: muted,
+  });
+  if (error) throw error;
+
+  const workspace = readWorkspace(ownerId);
+  commit(ownerId, {
+    ...workspace,
+    chats: workspace.chats.map((chat) => (chat.id === chatId ? { ...chat, muted } : chat)),
+  });
+}
+
+export async function getSharedUserBlocked(ownerId: string, userId: string) {
+  if (!ownerId || ownerId === userId) return false;
+  const { data, error } = await supabase.rpc("is_user_blocked", { _user_id: userId });
+  if (error) throw error;
+  return data;
+}
+
+export async function setSharedUserBlocked(userId: string, blocked: boolean) {
+  const { error } = await supabase.rpc("set_user_blocked", {
+    _user_id: userId,
+    _blocked: blocked,
+  });
+  if (error) throw error;
+}
+
 export async function updateSharedChatProfile(
   ownerId: string,
   chatId: string,
@@ -1174,26 +1209,27 @@ export async function uploadBusinessCatalogImage(
     );
   }
 
-  const { data, error: signingError } = await supabase.storage
-    .from(BUSINESS_MEDIA_BUCKET)
-    .createSignedUrl(path, 3600);
-  if (signingError) {
+  try {
+    const { signedUrl } = await signBusinessMediaPreview({ data: { businessId, path } });
+    return { path, url: signedUrl };
+  } catch (reason) {
     const { error: cleanupError } = await supabase.storage
       .from(BUSINESS_MEDIA_BUCKET)
       .remove([path]);
+    const signingMessage =
+      reason instanceof Error ? reason.message : "The uploaded picture could not be signed.";
     if (cleanupError) {
       throw new Error(
-        `Could not prepare the uploaded picture (${signingError.message}); cleanup also failed (${cleanupError.message}).`,
+        `Could not prepare the uploaded picture (${signingMessage}); cleanup also failed (${cleanupError.message}).`,
       );
     }
-    if (/object not found|row.level security|permission denied/i.test(signingError.message)) {
+    if (/object not found|row.level security|permission denied/i.test(signingMessage)) {
       throw new Error(
-        `The picture uploaded, but Supabase couldn't authorize its preview. Apply supabase/migrations/20261220100001_business_catalog_media_owner_read.sql, then try again. Details: ${signingError.message}`,
+        `The picture uploaded, but Supabase couldn't authorize its preview. Details: ${signingMessage}`,
       );
     }
-    throw new Error(`Could not prepare the uploaded picture: ${signingError.message}`);
+    throw new Error(`Could not prepare the uploaded picture: ${signingMessage}`);
   }
-  return { path, url: data.signedUrl };
 }
 
 export async function removeBusinessCatalogImage(path: string) {

@@ -84,6 +84,7 @@ function Updates() {
   const [checkingPosterRole, setCheckingPosterRole] = useState(Boolean(ownerId));
   const [openStories, setOpenStories] = useState<StatusUpdate[] | null>(null);
   const [openIndex, setOpenIndex] = useState(0);
+  const [statusProgress, setStatusProgress] = useState(0);
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerMode, setComposerMode] = useState<"text" | "media" | "voice">("text");
   const [text, setText] = useState("");
@@ -98,6 +99,8 @@ function Updates() {
   const [now, setNow] = useState(Date.now());
   const mediaInput = useRef<HTMLInputElement>(null);
   const open = openStories?.[openIndex] ?? null;
+  const hasOpenStatus = open !== null;
+  const openMediaType = open?.mediaType;
   const openAvatarUrl = open?.authorId ? authorAvatarUrls.get(open.authorId) : undefined;
   const loadAnnouncements = useCallback(async () => {
     const { data, error: announcementsError } = await supabase
@@ -268,6 +271,28 @@ function Updates() {
       active = false;
     };
   }, [open?.id, open?.mediaPath, open?.expiresAt, open?.postedAt]);
+
+  useEffect(() => {
+    setStatusProgress(0);
+    if (!hasOpenStatus || openMediaType === "video/mp4" || openMediaType?.startsWith("audio/")) {
+      return;
+    }
+
+    const startedAt = Date.now();
+    const durationMs = 7000;
+    const timer = window.setInterval(() => {
+      const progress = Math.min(1, (Date.now() - startedAt) / durationMs);
+      setStatusProgress(progress);
+      if (progress < 1) return;
+      window.clearInterval(timer);
+      if (openStories && openIndex + 1 < openStories.length) {
+        setOpenIndex((current) => current + 1);
+      } else {
+        setOpenStories(null);
+      }
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [hasOpenStatus, openMediaType, openIndex, openStories]);
 
   useEffect(() => {
     if (!open) return;
@@ -813,12 +838,26 @@ function Updates() {
               className="flex gap-1"
               aria-label={`Status ${openIndex + 1} of ${openStories?.length ?? 1}`}
             >
-              {openStories?.map((story, index) => (
-                <span
-                  key={story.id}
-                  className={`h-1 flex-1 rounded-full ${index <= openIndex ? "bg-white" : "bg-white/35"}`}
-                />
-              ))}
+              {openStories?.map((story, index) => {
+                const width =
+                  index < openIndex
+                    ? "100%"
+                    : index === openIndex
+                      ? `${statusProgress * 100}%`
+                      : "0%";
+                return (
+                  <span
+                    key={story.id}
+                    className="h-1 flex-1 overflow-hidden rounded-full bg-white/35"
+                  >
+                    <span
+                      className="block h-full rounded-full bg-white"
+                      style={{ width }}
+                      aria-hidden="true"
+                    />
+                  </span>
+                );
+              })}
             </div>
             <div className="flex items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-3">
